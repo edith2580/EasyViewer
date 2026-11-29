@@ -479,11 +479,7 @@ function formatItemDate(rawDate?: string): string {
     class="fixed inset-0 z-50 w-full h-full flex flex-col overflow-hidden"
     :style="{
       backgroundColor: 'var(--ev-bg)',
-      color: 'var(--ev-text)',
-      paddingTop: 'env(safe-area-inset-top, 0px)',
-      paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-      paddingLeft: 'env(safe-area-inset-left, 0px)',
-      paddingRight: 'env(safe-area-inset-right, 0px)'
+      color: 'var(--ev-text)'
     }"
   >
     <!-- ========================================================================= -->
@@ -492,8 +488,11 @@ function formatItemDate(rawDate?: string): string {
     <template v-if="activeTab === 'webdav' && isWebDavExplorerOpen">
       <!-- Explorer Top Header -->
       <header
-        class="px-4 sm:px-8 py-4 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
+        class="px-4 sm:px-8 pb-4 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
         :style="{
+          paddingTop: 'calc(env(safe-area-inset-top, 0px) + 1rem)',
+          paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 1rem)',
+          paddingRight: 'calc(env(safe-area-inset-right, 0px) + 1rem)',
           backgroundColor: 'var(--ev-surface)',
           borderColor: 'var(--ev-border)'
         }"
@@ -615,7 +614,14 @@ function formatItemDate(rawDate?: string): string {
       </div>
 
       <!-- Full-Screen Directory & File List -->
-      <main class="flex-1 overflow-y-auto px-4 sm:px-8 py-6">
+      <main
+        class="flex-1 overflow-y-auto px-4 sm:px-8 pt-6"
+        :style="{
+          paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 2rem)',
+          paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 1rem)',
+          paddingRight: 'calc(env(safe-area-inset-right, 0px) + 1rem)'
+        }"
+      >
         <div class="w-full">
           <!-- Loading Indicator -->
           <div
@@ -727,8 +733,11 @@ function formatItemDate(rawDate?: string): string {
     <template v-else>
       <!-- Full-Screen Header -->
       <header
-        class="px-4 sm:px-8 py-4 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
+        class="px-4 sm:px-8 pb-4 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
         :style="{
+          paddingTop: 'calc(env(safe-area-inset-top, 0px) + 1rem)',
+          paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 1rem)',
+          paddingRight: 'calc(env(safe-area-inset-right, 0px) + 1rem)',
           backgroundColor: 'var(--ev-surface)',
           borderColor: 'var(--ev-border)'
         }"
@@ -793,7 +802,14 @@ function formatItemDate(rawDate?: string): string {
       </header>
 
       <!-- Full-Screen Main Content -->
-      <main class="flex-1 overflow-y-auto px-3 sm:px-4 py-3">
+      <main
+        class="flex-1 overflow-y-auto px-3 sm:px-4 pt-3"
+        :style="{
+          paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 2rem)',
+          paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 0.75rem)',
+          paddingRight: 'calc(env(safe-area-inset-right, 0px) + 0.75rem)'
+        }"
+      >
         <!-- TAB 1: URL 다운로드 (Full Screen Layout) -->
         <div v-if="activeTab === 'url'" class="w-full">
           <div

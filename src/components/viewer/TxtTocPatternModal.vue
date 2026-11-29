@@ -99,69 +99,84 @@ function getRuleRegexSource(rule: {
 <template>
   <div
     v-if="open"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px]"
+    class="fixed inset-0 z-50 w-full h-full flex flex-col overflow-hidden select-none"
     :style="{
-      paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.75rem)',
-      paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)',
-      paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 0.75rem)',
-      paddingRight: 'calc(env(safe-area-inset-right, 0px) + 0.75rem)'
+      backgroundColor: 'var(--ev-bg)',
+      color: 'var(--ev-text)'
     }"
-    @click.self="emit('close')"
   >
-    <div
-      class="w-full max-w-lg max-h-full flex flex-col rounded-2xl border shadow-2xl overflow-hidden"
+    <!-- Full-Screen Header -->
+    <header
+      class="pb-3.5 border-b flex items-center justify-between gap-2 shrink-0"
       :style="{
+        paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.875rem)',
+        paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 1rem)',
+        paddingRight: 'calc(env(safe-area-inset-right, 0px) + 1rem)',
         backgroundColor: 'var(--ev-surface)',
-        borderColor: 'var(--ev-border)',
-        color: 'var(--ev-text)'
+        borderColor: 'var(--ev-border)'
       }"
     >
-      <!-- Header -->
-      <div
-        class="px-4 py-3.5 border-b flex items-center justify-between gap-2 shrink-0"
-        :style="{ borderColor: 'var(--ev-border)' }"
-      >
-        <div class="flex items-center gap-2 min-w-0">
-          <button
-            type="button"
-            class="p-2 -ml-1 rounded-xl opacity-75 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-            title="보기 옵션으로 돌아가기"
-            @click="emit('back')"
-          >
-            <ArrowLeft class="w-4 h-4" />
-          </button>
-          <div class="min-w-0">
-            <h3 class="text-sm font-bold tracking-tight flex items-center gap-1.5">
-              <ListTree class="w-4 h-4 text-indigo-500 shrink-0" />
-              <span class="truncate">목차 패턴 관리 (TXT)</span>
-            </h3>
-          </div>
+      <div class="flex items-center gap-3 min-w-0">
+        <button
+          type="button"
+          class="p-2 rounded-xl border flex items-center justify-center hover:border-indigo-500 active:scale-95 transition-all shrink-0"
+          :style="{ borderColor: 'var(--ev-border)' }"
+          title="보기 옵션으로 돌아가기"
+          aria-label="보기 옵션으로 돌아가기"
+          @click="emit('back')"
+        >
+          <ArrowLeft class="w-4 h-4" />
+        </button>
+
+        <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm shadow-indigo-500/20 shrink-0">
+          <ListTree class="w-4 h-4" />
         </div>
 
-        <div class="flex items-center gap-2 shrink-0">
-          <span
-            v-if="typeof tocCount === 'number'"
-            class="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-400"
-          >
-            목차 {{ tocCount }}개
-          </span>
-          <button
-            type="button"
-            class="p-2 rounded-xl opacity-75 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-            title="닫기"
-            @click="emit('close')"
-          >
-            <X class="w-4 h-4" />
-          </button>
+        <div class="min-w-0">
+          <h2 class="text-base font-extrabold tracking-tight truncate">목차 패턴 관리 (TXT)</h2>
         </div>
       </div>
 
-      <!-- Body -->
-      <div class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
+      <div class="flex items-center gap-2 shrink-0">
+        <span
+          v-if="typeof tocCount === 'number'"
+          class="text-[11px] font-mono font-semibold px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-400"
+        >
+          목차 {{ tocCount }}개
+        </span>
+        <button
+          type="button"
+          class="p-2 rounded-xl border opacity-80 hover:opacity-100 hover:border-indigo-500 active:scale-95 transition-all"
+          :style="{ borderColor: 'var(--ev-border)' }"
+          title="닫기"
+          aria-label="닫기"
+          @click="emit('close')"
+        >
+          <X class="w-4 h-4" />
+        </button>
+      </div>
+    </header>
+
+    <!-- Full-Screen Scrollable Body -->
+    <main
+      class="flex-1 overflow-y-auto pt-4 sm:pt-6"
+      :style="{
+        paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 2rem)',
+        paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 1rem)',
+        paddingRight: 'calc(env(safe-area-inset-right, 0px) + 1rem)'
+      }"
+    >
+      <div class="w-full max-w-2xl mx-auto space-y-4">
         <!-- 1. 신규 패턴 추가 -->
-        <section class="rounded-xl border p-4 space-y-3" :style="{ borderColor: 'var(--ev-border)' }">
+        <section
+          class="rounded-2xl border p-4 sm:p-5 space-y-3.5 shadow-xs"
+          :style="{
+            backgroundColor: 'var(--ev-surface)',
+            borderColor: 'var(--ev-border)'
+          }"
+        >
           <div>
-            <h4 class="text-xs font-bold uppercase tracking-wider opacity-80">신규 패턴 추가</h4>
+            <h3 class="text-xs font-bold uppercase tracking-wider opacity-80">신규 패턴 추가</h3>
             <p class="text-xs opacity-65 mt-1 leading-relaxed">
               <strong>시작 문자</strong> + <strong>숫자</strong> + <strong>뒷 문자</strong> (+ 선택: 닫는 문자)를 입력하면 자동으로 정규식으로 변환됩니다.
             </p>
@@ -222,7 +237,7 @@ function getRuleRegexSource(rule: {
             <button
               type="submit"
               :disabled="!canAddRule"
-              class="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-semibold transition-all flex items-center justify-center gap-1.5"
+              class="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-semibold transition-all flex items-center justify-center gap-1.5"
             >
               <Plus class="w-4 h-4" />
               <span>패턴 추가</span>
@@ -231,16 +246,22 @@ function getRuleRegexSource(rule: {
         </section>
 
         <!-- 2. 현재 등록된 패턴 목록 -->
-        <section class="rounded-xl border p-4 space-y-3" :style="{ borderColor: 'var(--ev-border)' }">
+        <section
+          class="rounded-2xl border p-4 sm:p-5 space-y-3.5 shadow-xs"
+          :style="{
+            backgroundColor: 'var(--ev-surface)',
+            borderColor: 'var(--ev-border)'
+          }"
+        >
           <div class="flex items-center justify-between gap-2">
-            <h4 class="text-xs font-bold uppercase tracking-wider opacity-80">
+            <h3 class="text-xs font-bold uppercase tracking-wider opacity-80">
               등록된 커스텀 패턴 ({{ customTocRules.length }})
-            </h4>
+            </h3>
           </div>
 
           <div
             v-if="customTocRules.length === 0"
-            class="py-6 text-center text-xs opacity-60 rounded-xl bg-black/[0.03] dark:bg-white/[0.03]"
+            class="py-8 text-center text-xs opacity-60 rounded-xl bg-black/[0.03] dark:bg-white/[0.03]"
           >
             등록된 커스텀 목차 패턴이 없습니다.<br />
             위 입력란에서 원하는 패턴을 추가해 보세요.
@@ -250,7 +271,7 @@ function getRuleRegexSource(rule: {
             <li
               v-for="rule in customTocRules"
               :key="rule.id"
-              class="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border"
+              class="flex items-center justify-between gap-3 px-3.5 py-3 rounded-xl border"
               :style="{ borderColor: 'var(--ev-border)' }"
             >
               <label class="flex items-start gap-2.5 min-w-0 cursor-pointer select-none flex-1">
@@ -282,22 +303,28 @@ function getRuleRegexSource(rule: {
               </button>
             </li>
           </ul>
+        </section>
 
-          <!-- 기본 내장 패턴 안내 -->
-          <div class="pt-3 border-t space-y-2" :style="{ borderColor: 'var(--ev-border)' }">
-            <p class="text-[11px] font-semibold opacity-60">기본 내장 목차 패턴 (항상 적용)</p>
-            <div class="flex flex-wrap gap-1.5">
-              <span
-                v-for="ex in DEFAULT_PATTERN_EXAMPLES"
-                :key="ex"
-                class="text-[11px] px-2 py-0.5 rounded-md bg-black/5 dark:bg-white/10 opacity-75"
-              >
-                {{ ex }}
-              </span>
-            </div>
+        <!-- 3. 기본 내장 패턴 안내 -->
+        <section
+          class="rounded-2xl border p-4 sm:p-5 space-y-2.5 shadow-xs"
+          :style="{
+            backgroundColor: 'var(--ev-surface)',
+            borderColor: 'var(--ev-border)'
+          }"
+        >
+          <h3 class="text-xs font-bold uppercase tracking-wider opacity-70">기본 내장 목차 패턴 (항상 적용)</h3>
+          <div class="flex flex-wrap gap-1.5">
+            <span
+              v-for="ex in DEFAULT_PATTERN_EXAMPLES"
+              :key="ex"
+              class="text-xs px-2.5 py-1 rounded-lg bg-black/5 dark:bg-white/10 opacity-80"
+            >
+              {{ ex }}
+            </span>
           </div>
         </section>
       </div>
-    </div>
+    </main>
   </div>
 </template>

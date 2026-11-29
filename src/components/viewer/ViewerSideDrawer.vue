@@ -96,9 +96,12 @@ function formatDate(ts: number): string {
     @click.self="emit('close')"
   >
     <aside
-      class="w-full max-w-md h-full flex flex-col border-r shadow-2xl transition-all"
+      class="w-full md:max-w-md h-full flex flex-col md:border-r shadow-2xl transition-all"
       :style="{
         paddingTop: 'env(safe-area-inset-top, 0px)',
+        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+        paddingLeft: 'env(safe-area-inset-left, 0px)',
+        paddingRight: 'env(safe-area-inset-right, 0px)',
         backgroundColor: 'var(--ev-surface)',
         borderColor: 'var(--ev-border)',
         color: 'var(--ev-text)'

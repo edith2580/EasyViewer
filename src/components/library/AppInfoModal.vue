@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import {
+  ArrowLeft,
   BookOpen,
-  X,
   RefreshCw,
   Download,
   ExternalLink,
@@ -148,59 +148,91 @@ watch(
 <template>
   <div
     v-if="open"
-    class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]"
-    @click.self="emit('close')"
+    class="fixed inset-0 z-50 w-full h-full flex flex-col overflow-hidden select-none"
+    :style="{
+      backgroundColor: 'var(--ev-bg)',
+      color: 'var(--ev-text)'
+    }"
   >
-    <div
-      class="w-full max-w-lg max-h-[85vh] flex flex-col rounded-2xl border shadow-2xl overflow-hidden"
+    <!-- Full-Screen Header -->
+    <header
+      class="pb-3.5 border-b flex items-center justify-between gap-3 shrink-0"
       :style="{
+        paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.875rem)',
+        paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 1rem)',
+        paddingRight: 'calc(env(safe-area-inset-right, 0px) + 1rem)',
         backgroundColor: 'var(--ev-surface)',
-        borderColor: 'var(--ev-border)',
-        color: 'var(--ev-text)'
+        borderColor: 'var(--ev-border)'
       }"
     >
-      <!-- Header -->
-      <div
-        class="px-5 py-4 border-b flex items-center justify-between shrink-0"
-        :style="{ borderColor: 'var(--ev-border)' }"
-      >
-        <div class="flex items-center gap-3">
-          <div
-            class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm shadow-indigo-500/20"
-          >
-            <BookOpen class="w-4 h-4" />
-          </div>
-          <div>
-            <h2 class="text-sm font-extrabold tracking-tight flex items-center gap-2">
-              <span>{{ appInfo?.name || 'EasyViewer' }}</span>
-              <span
-                class="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-400"
-              >
-                v{{ appInfo?.version || '...' }}
-              </span>
-            </h2>
-            <p class="text-[11px] opacity-65">
-              {{ appInfo?.description || '심플한 Text · EPUB 범용 문서 뷰어' }}
-            </p>
-          </div>
-        </div>
-
+      <div class="flex items-center gap-3 min-w-0">
         <button
           type="button"
-          class="p-1.5 rounded-lg opacity-70 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+          class="p-2 rounded-xl border flex items-center justify-center hover:border-indigo-500 active:scale-95 transition-all shrink-0"
+          :style="{ borderColor: 'var(--ev-border)' }"
+          title="서재로 돌아가기"
           aria-label="닫기"
           @click="emit('close')"
         >
-          <X class="w-4 h-4" />
+          <ArrowLeft class="w-4 h-4" />
         </button>
+
+        <div
+          class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm shadow-indigo-500/20 shrink-0"
+        >
+          <BookOpen class="w-4 h-4" />
+        </div>
+
+        <div class="min-w-0">
+          <h2 class="text-base font-extrabold tracking-tight flex items-center gap-2">
+            <span class="truncate">{{ appInfo?.name || 'EasyViewer' }}</span>
+            <span
+              class="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 shrink-0"
+            >
+              v{{ appInfo?.version || '...' }}
+            </span>
+          </h2>
+          <p class="text-[11px] opacity-65 truncate">
+            {{ appInfo?.description || '심플한 Text · EPUB 범용 문서 뷰어' }}
+          </p>
+        </div>
       </div>
 
-      <!-- Body -->
-      <div class="flex-1 overflow-y-auto p-5 space-y-5">
+      <button
+        type="button"
+        class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold hover:border-indigo-500 active:scale-95 transition-all shrink-0"
+        :style="{ borderColor: 'var(--ev-border)' }"
+        title="GitHub 페이지 이동"
+        @click="handleOpenGitHub"
+      >
+        <Github class="w-4 h-4 text-indigo-500" />
+        <span class="hidden sm:inline">GitHub</span>
+        <ExternalLink class="w-3 h-3 opacity-60 hidden sm:inline" />
+      </button>
+    </header>
+
+    <!-- Full-Screen Scrollable Body -->
+    <main
+      class="flex-1 overflow-y-auto pt-4 sm:pt-6"
+      :style="{
+        paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 2rem)',
+        paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 1rem)',
+        paddingRight: 'calc(env(safe-area-inset-right, 0px) + 1rem)'
+      }"
+    >
+      <div class="w-full max-w-2xl mx-auto space-y-4">
         <!-- 1. 앱 정보 -->
-        <section class="rounded-xl border p-3.5 space-y-2" :style="{ borderColor: 'var(--ev-border)' }">
-          <h3 class="text-xs font-bold opacity-80">앱 정보</h3>
-          <div class="grid grid-cols-2 gap-y-1.5 text-xs">
+        <section
+          class="rounded-2xl border p-4 sm:p-5 space-y-3 shadow-xs"
+          :style="{
+            backgroundColor: 'var(--ev-surface)',
+            borderColor: 'var(--ev-border)'
+          }"
+        >
+          <h3 class="text-xs font-bold uppercase tracking-wider opacity-80">앱 정보</h3>
+          <div class="grid grid-cols-2 gap-y-2 text-xs sm:text-sm">
+            <span class="opacity-60">버전</span>
+            <span class="font-mono font-semibold text-right">v{{ appInfo?.version || '...' }}</span>
             <span class="opacity-60">실행 환경</span>
             <span class="font-medium text-right">{{ appInfo?.osLabel || '-' }}</span>
             <span class="opacity-60">자동 업데이트</span>
@@ -214,23 +246,54 @@ watch(
               <template v-else>수동 다운로드 안내</template>
             </span>
           </div>
+
+          <div
+            class="pt-3 border-t flex flex-wrap items-center gap-2"
+            :style="{ borderColor: 'var(--ev-border)' }"
+          >
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-all"
+              :style="{ borderColor: 'var(--ev-border)' }"
+              @click="handleOpenGitHub"
+            >
+              <Github class="w-4 h-4 text-indigo-500" />
+              <span>GitHub 저장소</span>
+              <ExternalLink class="w-3 h-3 opacity-60" />
+            </button>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-all"
+              :style="{ borderColor: 'var(--ev-border)' }"
+              @click="handleOpenReleasePage"
+            >
+              <span>릴리즈 페이지</span>
+              <ExternalLink class="w-3 h-3 opacity-60" />
+            </button>
+          </div>
         </section>
 
         <!-- 2. 업데이트 정보 -->
-        <section class="rounded-xl border p-3.5 space-y-3" :style="{ borderColor: 'var(--ev-border)' }">
+        <section
+          class="rounded-2xl border p-4 sm:p-5 space-y-3 shadow-xs"
+          :style="{
+            backgroundColor: 'var(--ev-surface)',
+            borderColor: 'var(--ev-border)'
+          }"
+        >
           <div class="flex items-center justify-between gap-2">
-            <h3 class="text-xs font-bold opacity-80 flex items-center gap-1.5">
+            <h3 class="text-xs font-bold uppercase tracking-wider opacity-80 flex items-center gap-1.5">
               <Sparkles class="w-3.5 h-3.5 text-indigo-500" />
               <span>업데이트 정보</span>
             </h3>
             <button
               type="button"
               :disabled="isCheckingUpdate || isInstallingUpdate"
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold hover:border-indigo-500 disabled:opacity-50 transition-all"
+              class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-semibold hover:border-indigo-500 disabled:opacity-50 transition-all"
               :style="{ borderColor: 'var(--ev-border)' }"
               @click="handleCheckUpdate"
             >
-              <RefreshCw class="w-3 h-3 text-indigo-500" :class="{ 'animate-spin': isCheckingUpdate }" />
+              <RefreshCw class="w-3.5 h-3.5 text-indigo-500" :class="{ 'animate-spin': isCheckingUpdate }" />
               <span>{{ isCheckingUpdate ? '확인 중...' : '업데이트 확인' }}</span>
             </button>
           </div>
@@ -242,26 +305,26 @@ watch(
 
           <div
             v-else-if="updateError"
-            class="flex items-start gap-2 p-2.5 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 text-xs"
+            class="flex items-start gap-2 p-3 rounded-xl bg-red-500/10 text-red-600 dark:text-red-400 text-xs"
           >
             <AlertCircle class="w-4 h-4 shrink-0 mt-0.5" />
             <span class="break-all">{{ updateError }}</span>
           </div>
 
           <div v-else-if="updateResult" class="space-y-2.5">
-            <div v-if="updateResult.hasUpdate" class="space-y-2">
+            <div v-if="updateResult.hasUpdate" class="space-y-2.5">
               <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                <span class="text-xs sm:text-sm font-bold text-indigo-600 dark:text-indigo-400">
                   새 버전 사용 가능: v{{ updateResult.currentVersion }} → {{ updateResult.tagName }}
                 </span>
-                <span v-if="updateResult.publishedAt" class="text-[11px] opacity-60">
+                <span v-if="updateResult.publishedAt" class="text-[11px] opacity-60 shrink-0">
                   {{ formatDate(updateResult.publishedAt) }}
                 </span>
               </div>
 
               <div
                 v-if="updateResult.notes"
-                class="max-h-28 overflow-y-auto rounded-lg p-2.5 text-[11px] leading-relaxed whitespace-pre-wrap bg-black/5 dark:bg-white/5 opacity-85"
+                class="max-h-60 overflow-y-auto rounded-xl p-3 text-xs leading-relaxed whitespace-pre-wrap bg-black/5 dark:bg-white/5 opacity-85 select-text"
               >
                 {{ updateResult.notes }}
               </div>
@@ -274,7 +337,7 @@ watch(
                 <button
                   type="button"
                   :disabled="isInstallingUpdate"
-                  class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-xs font-semibold transition-all"
+                  class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-xs font-semibold transition-all"
                   @click="handleApplyUpdate"
                 >
                   <Loader2 v-if="isInstallingUpdate" class="w-3.5 h-3.5 animate-spin" />
@@ -294,7 +357,7 @@ watch(
 
                 <button
                   type="button"
-                  class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-all"
+                  class="inline-flex items-center gap-1 px-3 py-2 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-all"
                   :style="{ borderColor: 'var(--ev-border)' }"
                   @click="handleOpenReleasePage"
                 >
@@ -304,14 +367,14 @@ watch(
               </div>
             </div>
 
-            <div v-else class="flex items-center justify-between gap-2 text-xs">
+            <div v-else class="flex items-center justify-between gap-2 text-xs sm:text-sm">
               <div class="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-semibold">
                 <CheckCircle2 class="w-4 h-4 shrink-0" />
                 <span>최신 버전을 사용 중입니다 ({{ updateResult.tagName }})</span>
               </div>
               <button
                 type="button"
-                class="inline-flex items-center gap-1 text-[11px] opacity-70 hover:opacity-100 underline"
+                class="inline-flex items-center gap-1 text-xs opacity-70 hover:opacity-100 underline shrink-0"
                 @click="handleOpenReleasePage"
               >
                 <span>릴리즈 보기</span>
@@ -322,20 +385,26 @@ watch(
         </section>
 
         <!-- 3. 사용한 라이브러리 목록 -->
-        <section class="rounded-xl border p-3.5 space-y-3" :style="{ borderColor: 'var(--ev-border)' }">
-          <h3 class="text-xs font-bold opacity-80 flex items-center gap-1.5">
+        <section
+          class="rounded-2xl border p-4 sm:p-5 space-y-3.5 shadow-xs"
+          :style="{
+            backgroundColor: 'var(--ev-surface)',
+            borderColor: 'var(--ev-border)'
+          }"
+        >
+          <h3 class="text-xs font-bold uppercase tracking-wider opacity-80 flex items-center gap-1.5">
             <Package class="w-3.5 h-3.5 text-indigo-500" />
             <span>사용한 오픈소스 라이브러리 ({{ USED_LIBRARIES.length }})</span>
           </h3>
 
-          <div class="space-y-2.5 max-h-52 overflow-y-auto pr-1">
+          <div class="space-y-3">
             <div>
-              <p class="text-[11px] font-bold opacity-55 mb-1.5">Frontend</p>
-              <ul class="space-y-1">
+              <p class="text-[11px] font-bold opacity-55 mb-2">Frontend</p>
+              <ul class="space-y-1.5">
                 <li
                   v-for="lib in frontendLibs"
                   :key="lib.name"
-                  class="flex items-center justify-between gap-2 text-xs py-1 px-2 rounded-lg bg-black/[0.03] dark:bg-white/[0.04]"
+                  class="flex flex-wrap items-center justify-between gap-2 text-xs py-2 px-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.04]"
                 >
                   <div class="min-w-0">
                     <span class="font-semibold">{{ lib.name }}</span>
@@ -349,12 +418,12 @@ watch(
             </div>
 
             <div>
-              <p class="text-[11px] font-bold opacity-55 mb-1.5">Native Runtime (Tauri / Rust)</p>
-              <ul class="space-y-1">
+              <p class="text-[11px] font-bold opacity-55 mb-2">Native Runtime (Tauri / Rust)</p>
+              <ul class="space-y-1.5">
                 <li
                   v-for="lib in runtimeLibs"
                   :key="lib.name"
-                  class="flex items-center justify-between gap-2 text-xs py-1 px-2 rounded-lg bg-black/[0.03] dark:bg-white/[0.04]"
+                  class="flex flex-wrap items-center justify-between gap-2 text-xs py-2 px-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.04]"
                 >
                   <div class="min-w-0">
                     <span class="font-semibold">{{ lib.name }}</span>
@@ -369,31 +438,6 @@ watch(
           </div>
         </section>
       </div>
-
-      <!-- Footer -->
-      <div
-        class="px-5 py-3.5 border-t flex items-center justify-between gap-2 shrink-0"
-        :style="{ borderColor: 'var(--ev-border)' }"
-      >
-        <button
-          type="button"
-          class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-all"
-          :style="{ borderColor: 'var(--ev-border)' }"
-          @click="handleOpenGitHub"
-        >
-          <Github class="w-4 h-4 text-indigo-500" />
-          <span>GitHub 페이지 이동</span>
-          <ExternalLink class="w-3 h-3 opacity-60" />
-        </button>
-
-        <button
-          type="button"
-          class="px-4 py-2 rounded-xl bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/15 text-xs font-semibold transition-all"
-          @click="emit('close')"
-        >
-          닫기
-        </button>
-      </div>
-    </div>
+    </main>
   </div>
 </template>

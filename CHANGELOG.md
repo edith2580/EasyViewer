@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 개선
+- **설정·앱 정보(About)·목차 패턴 관리·동기화 화면을 전체화면 레이아웃으로 개편**
+  - 기존 팝업 모달 형태였던 뷰어 보기 옵션(`ViewerSettingsPanel`), TXT 목차 패턴 관리(`TxtTocPatternModal`), 앱 정보 및 업데이트(`AppInfoModal`), 동기화(`SyncModal`)를 Android·iOS 환경에 자연스러운 전체화면 구조(상단 뒤로가기 헤더 + 스크롤 본문 + safe-area 대응)로 전환
+  - 뷰어 보기 옵션 상단에 실시간 글꼴·크기·줄간격·여백·테마 미리보기 영역을 추가하고, 실제 리더(TXT·EPUB)와 폰트 스택·크기·`text-size-adjust`를 1:1로 일치시킴
+  - 모바일 화면에서 목차/책갈피/통합 검색 서랍(`ViewerSideDrawer`) 및 다운로드 화면(`NetworkDownloadModal`)의 safe-area와 상·하단 시스템 바 색상 동기화를 정밀화
+
 ### 버그 수정
 - **Android / iOS 상·하단 시스템 바 색상 테마 통일**
   - 라이트·세피아·다크 테마의 헤더(`--ev-surface`), 라이브러리 배경(`--ev-bg`), 리더 본문 배경(`--ev-reader-bg`)에 맞춰 상단 상태 바와 하단 네비게이션 바(Safe Area) 색상을 일치시킴

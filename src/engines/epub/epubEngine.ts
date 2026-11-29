@@ -870,19 +870,51 @@ export class EpubViewerEngine {
     const palette = THEME_PALETTE_MAP[settings.theme] || THEME_PALETTE_MAP.light
     const fontStack = FONT_STACK_MAP[settings.fontFamily] || FONT_STACK_MAP.sans
 
+    // Reset previously inserted default theme rules on mounted sections so repeated slider changes
+    // never accumulate stale !important rules.
+    try {
+      const contentsList = this.rendition.getContents?.()
+      if (Array.isArray(contentsList)) {
+        for (const contents of contentsList) {
+          const styleEl = contents?.document?.getElementById('epubjs-inserted-css-default')
+          if (styleEl) styleEl.textContent = ''
+        }
+      }
+    } catch {
+      // Ignore if rendition contents are not mounted yet
+    }
+
     this.rendition.themes.default({
+      html: {
+        'font-size': `${settings.fontSize}px !important`,
+        '-webkit-text-size-adjust': '100% !important',
+        'text-size-adjust': '100% !important'
+      },
       body: {
         'background-color': `${palette.bg} !important`,
         color: `${palette.fg} !important`,
         'font-family': `${fontStack} !important`,
         'font-size': `${settings.fontSize}px !important`,
         'line-height': `${settings.lineHeight} !important`,
-        padding: `12px ${settings.pageMargin}px !important`
+        padding: `12px ${settings.pageMargin}px !important`,
+        '-webkit-text-size-adjust': '100% !important',
+        'text-size-adjust': '100% !important'
       },
-      p: {
+      'p, li, blockquote, dd, dt': {
         'font-family': `${fontStack} !important`,
+        'font-size': `${settings.fontSize}px !important`,
         'line-height': `${settings.lineHeight} !important`,
         color: `${palette.fg} !important`
+      },
+      div: {
+        'font-family': `${fontStack} !important`,
+        'font-size': 'inherit !important',
+        'line-height': `${settings.lineHeight} !important`,
+        color: `${palette.fg} !important`
+      },
+      'p span, li span, blockquote span': {
+        'font-family': 'inherit !important',
+        'font-size': 'inherit !important'
       },
       a: {
         color: `${palette.link} !important`

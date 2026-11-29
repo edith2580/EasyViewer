@@ -9,7 +9,7 @@ import {
   grantHostConsent,
   RemoteFetchConsentError
 } from '@/services/network/remoteFetch'
-import { RefreshCw, Cloud, Copy, Upload, Check, X } from 'lucide-vue-next'
+import { ArrowLeft, RefreshCw, Cloud, Copy, Upload, Check } from 'lucide-vue-next'
 
 const props = defineProps<{
   open: boolean
@@ -132,87 +132,170 @@ async function handleImportJson() {
 <template>
   <div
     v-if="open"
-    class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
-    @click.self="emit('close')"
+    class="fixed inset-0 z-50 w-full h-full flex flex-col overflow-hidden select-none"
+    :style="{
+      backgroundColor: 'var(--ev-bg)',
+      color: 'var(--ev-text)'
+    }"
   >
-    <div
-      class="w-full max-w-lg rounded-2xl border shadow-2xl p-6 space-y-4"
+    <!-- Full-Screen Header -->
+    <header
+      class="pb-3.5 border-b flex items-center justify-between gap-3 shrink-0"
       :style="{
+        paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.875rem)',
+        paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 1rem)',
+        paddingRight: 'calc(env(safe-area-inset-right, 0px) + 1rem)',
         backgroundColor: 'var(--ev-surface)',
-        borderColor: 'var(--ev-border)',
-        color: 'var(--ev-text)'
+        borderColor: 'var(--ev-border)'
       }"
     >
-      <div class="flex items-center justify-between pb-3 border-b" :style="{ borderColor: 'var(--ev-border)' }">
-        <div class="flex items-center gap-2">
-          <Cloud class="w-5 h-5 text-indigo-500" />
-          <h3 class="text-base font-bold">마지막 읽은 페이지 및 책갈피 동기화</h3>
-        </div>
+      <div class="flex items-center gap-3 min-w-0">
         <button
           type="button"
-          class="p-1.5 rounded-lg opacity-70 hover:opacity-100"
+          class="p-2 rounded-xl border flex items-center justify-center hover:border-indigo-500 active:scale-95 transition-all shrink-0"
+          :style="{ borderColor: 'var(--ev-border)' }"
+          title="서재로 돌아가기"
+          aria-label="닫기"
           @click="emit('close')"
         >
-          <X class="w-4 h-4" />
+          <ArrowLeft class="w-4 h-4" />
         </button>
+
+        <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm shadow-indigo-500/20 shrink-0">
+          <Cloud class="w-4 h-4" />
+        </div>
+
+        <h2 class="text-base font-extrabold tracking-tight truncate">
+          마지막 읽은 페이지 및 책갈피 동기화
+        </h2>
       </div>
+    </header>
 
-      <div class="space-y-4 text-sm">
-        <!-- Remote Sync Server Endpoint -->
-        <div>
-          <label class="block text-xs font-semibold mb-1 opacity-80">
-            원격 동기화 서버 엔드포인트 (선택 사항)
-          </label>
-          <div class="flex gap-2">
-            <input
-              v-model="settingsStore.settings.syncEndpoint"
-              type="url"
-              placeholder="https://api.example.com/easyviewer/sync (비워두면 로컬 허브 사용)"
-              class="flex-1 px-3 py-2 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              :style="{ borderColor: 'var(--ev-border)' }"
-            />
-            <button
-              type="button"
-              data-testid="run-sync-btn"
-              :disabled="bookStore.isSyncing"
-              class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shrink-0 transition-colors"
-              @click="handleRunSync"
-            >
-              <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': bookStore.isSyncing }" />
-              <span>지금 동기화</span>
-            </button>
+    <!-- Full-Screen Scrollable Body -->
+    <main
+      class="flex-1 overflow-y-auto pt-4 sm:pt-6"
+      :style="{
+        paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 2rem)',
+        paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 1rem)',
+        paddingRight: 'calc(env(safe-area-inset-right, 0px) + 1rem)'
+      }"
+    >
+      <div class="w-full max-w-2xl mx-auto space-y-4 text-sm">
+        <!-- Remote Sync Server Section -->
+        <section
+          class="rounded-2xl border p-4 sm:p-5 space-y-4 shadow-xs"
+          :style="{
+            backgroundColor: 'var(--ev-surface)',
+            borderColor: 'var(--ev-border)'
+          }"
+        >
+          <div>
+            <label class="block text-xs font-semibold mb-1.5 opacity-80">
+              원격 동기화 서버 엔드포인트 (선택 사항)
+            </label>
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input
+                v-model="settingsStore.settings.syncEndpoint"
+                type="url"
+                placeholder="https://api.example.com/easyviewer/sync (비워두면 로컬 허브 사용)"
+                class="flex-1 px-3 py-2.5 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                :style="{ borderColor: 'var(--ev-border)' }"
+              />
+              <button
+                type="button"
+                data-testid="run-sync-btn"
+                :disabled="bookStore.isSyncing"
+                class="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shrink-0 transition-colors"
+                @click="handleRunSync"
+              >
+                <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': bookStore.isSyncing }" />
+                <span>지금 동기화</span>
+              </button>
+            </div>
           </div>
-        </div>
 
-        <div>
-          <label class="block text-xs font-semibold mb-1 opacity-80" for="sync-token-input">
-            동기화 서버 액세스 토큰 (선택 사항)
-          </label>
-          <input
-            id="sync-token-input"
-            v-model="syncToken"
-            type="password"
-            autocomplete="off"
-            placeholder="서버가 요구하면 입력 (Authorization: Bearer 헤더로 전송)"
-            class="w-full px-3 py-2 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            :style="{ borderColor: 'var(--ev-border)' }"
-            @change="saveSyncToken"
-          />
-          <p class="mt-1 text-[11px] opacity-60">
-            토큰은 앱에서는 OS 자격 증명 저장소에, 웹에서는 현재 세션에만 보관되며 동기화 데이터에는 포함되지 않습니다. 인터넷의 서버에는 HTTPS 주소로만 동기화합니다.
-          </p>
-        </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1.5 opacity-80" for="sync-token-input">
+              동기화 서버 액세스 토큰 (선택 사항)
+            </label>
+            <input
+              id="sync-token-input"
+              v-model="syncToken"
+              type="password"
+              autocomplete="off"
+              placeholder="서버가 요구하면 입력 (Authorization: Bearer 헤더로 전송)"
+              class="w-full px-3 py-2.5 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              :style="{ borderColor: 'var(--ev-border)' }"
+              @change="saveSyncToken"
+            />
+            <p class="mt-1.5 text-[11px] opacity-60 leading-relaxed">
+              토큰은 앱에서는 OS 자격 증명 저장소에, 웹에서는 현재 세션에만 보관되며 동기화 데이터에는 포함되지 않습니다. 인터넷의 서버에는 HTTPS 주소로만 동기화합니다.
+            </p>
+          </div>
+
+          <div
+            v-if="pendingConsentPrompt"
+            data-testid="sync-consent-banner"
+            class="flex flex-col gap-2 p-3 rounded-xl border text-xs"
+            :style="{
+              backgroundColor: 'var(--ev-surface)',
+              borderColor: 'var(--ev-border)',
+              color: 'var(--ev-text)'
+            }"
+          >
+            <span>
+              {{
+                pendingConsentPrompt.kind === 'private'
+                  ? `사설 네트워크(${pendingConsentPrompt.origin}) 동기화 서버 연결을 신뢰하고 허용하시겠습니까?`
+                  : describeTlsConsent(pendingConsentPrompt)
+              }}
+            </span>
+            <div class="flex justify-end">
+              <button
+                type="button"
+                data-testid="approve-sync-consent-btn"
+                class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
+                @click="approveSyncConsent"
+              >
+                신뢰하고 다시 시도
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-if="errorMsg"
+            data-testid="sync-error-banner"
+            class="p-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-xs font-medium"
+            :style="{ color: 'var(--ev-text)' }"
+          >
+            {{ errorMsg }}
+          </div>
+
+          <div
+            v-if="feedbackMsg"
+            class="p-3 rounded-xl border border-indigo-500/30 bg-indigo-500/10 text-xs font-medium"
+            :style="{ color: 'var(--ev-text)' }"
+          >
+            {{ feedbackMsg }}
+          </div>
+        </section>
 
         <!-- Cross-device JSON Snapshot Export / Import -->
-        <div class="pt-2 border-t" :style="{ borderColor: 'var(--ev-border)' }">
-          <div class="flex items-center justify-between mb-1.5">
+        <section
+          class="rounded-2xl border p-4 sm:p-5 space-y-3 shadow-xs"
+          :style="{
+            backgroundColor: 'var(--ev-surface)',
+            borderColor: 'var(--ev-border)'
+          }"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <label class="text-xs font-semibold opacity-80">
               기기 간 동기화 스냅샷 (JSON 내보내기 / 가져오기)
             </label>
             <div class="flex items-center gap-1.5">
               <button
                 type="button"
-                class="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs hover:border-indigo-500"
+                class="flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-colors"
                 :style="{ borderColor: 'var(--ev-border)' }"
                 @click="handleExportJson"
               >
@@ -222,7 +305,7 @@ async function handleImportJson() {
               </button>
               <button
                 type="button"
-                class="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs hover:border-indigo-500"
+                class="flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-colors"
                 :style="{ borderColor: 'var(--ev-border)' }"
                 @click="handleImportJson"
               >
@@ -233,60 +316,14 @@ async function handleImportJson() {
           </div>
           <textarea
             v-model="syncSnapshotJson"
-            rows="5"
+            rows="6"
             placeholder="내보내기 버튼을 누르면 현재 모든 책의 마지막 읽은 위치(CFI/오프셋)와 책갈피가 JSON으로 출력됩니다. 다른 기기에서 붙여넣고 '가져와서 병합'을 누르면 타임스탬프 기준으로 최신 위치가 반영됩니다."
-            class="w-full p-3 rounded-xl border text-xs font-mono bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            class="w-full p-3 rounded-xl border text-xs font-mono bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500 select-text"
             :style="{ borderColor: 'var(--ev-border)' }"
           />
-        </div>
-
-        <div
-          v-if="pendingConsentPrompt"
-          data-testid="sync-consent-banner"
-          class="flex flex-col gap-2 p-3 rounded-xl border text-xs"
-          :style="{
-            backgroundColor: 'var(--ev-surface)',
-            borderColor: 'var(--ev-border)',
-            color: 'var(--ev-text)'
-          }"
-        >
-          <span>
-            {{
-              pendingConsentPrompt.kind === 'private'
-                ? `사설 네트워크(${pendingConsentPrompt.origin}) 동기화 서버 연결을 신뢰하고 허용하시겠습니까?`
-                : describeTlsConsent(pendingConsentPrompt)
-            }}
-          </span>
-          <div class="flex justify-end">
-            <button
-              type="button"
-              data-testid="approve-sync-consent-btn"
-              class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
-              @click="approveSyncConsent"
-            >
-              신뢰하고 다시 시도
-            </button>
-          </div>
-        </div>
-
-        <div
-          v-if="errorMsg"
-          data-testid="sync-error-banner"
-          class="p-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-xs font-medium"
-          :style="{ color: 'var(--ev-text)' }"
-        >
-          {{ errorMsg }}
-        </div>
-
-        <div
-          v-if="feedbackMsg"
-          class="p-3 rounded-xl border border-indigo-500/30 bg-indigo-500/10 text-xs font-medium"
-          :style="{ color: 'var(--ev-text)' }"
-        >
-          {{ feedbackMsg }}
-        </div>
+        </section>
       </div>
-    </div>
+    </main>
   </div>
 </template>
 

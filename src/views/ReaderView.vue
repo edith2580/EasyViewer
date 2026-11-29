@@ -140,10 +140,10 @@ const isCurrentPositionBookmarked = computed(() =>
 
 const fontFamilyCss = computed(() => {
   const map: Record<string, string> = {
-    sans: '"Pretendard Variable", Pretendard, "Noto Sans KR", sans-serif',
+    sans: '"Pretendard Variable", Pretendard, "Noto Sans KR", -apple-system, BlinkMacSystemFont, sans-serif',
     serif: '"Nanum Myeongjo", "Noto Serif KR", Georgia, serif',
     mono: '"D2Coding", Consolas, monospace',
-    system: 'system-ui, -apple-system, sans-serif'
+    system: 'system-ui, -apple-system, BlinkMacSystemFont, sans-serif'
   }
   return map[settingsStore.settings.fontFamily] || map.sans
 })
@@ -911,11 +911,17 @@ watch(
   { deep: true }
 )
 
-// Sync Android/iOS top & bottom system bar colors with ReaderView menu/reading surface
+// Sync Android/iOS top & bottom system bar colors with ReaderView menu/reading surface or full-screen panels
 watch(
-  menuVisible,
-  (visible) => {
-    settingsStore.setSystemBarSurface(visible ? 'surface' : 'reader')
+  [menuVisible, settingsOpen, tocPatternModalOpen, drawerOpen],
+  ([visible, isSettings, isTocPattern, isDrawer]) => {
+    if (isSettings || isTocPattern) {
+      settingsStore.setSystemBarSurface('library')
+    } else if (isDrawer) {
+      settingsStore.setSystemBarSurface('surface')
+    } else {
+      settingsStore.setSystemBarSurface(visible ? 'surface' : 'reader')
+    }
   },
   { immediate: true }
 )
