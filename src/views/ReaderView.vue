@@ -911,6 +911,15 @@ watch(
   { deep: true }
 )
 
+// Sync Android/iOS top & bottom system bar colors with ReaderView menu/reading surface
+watch(
+  menuVisible,
+  (visible) => {
+    settingsStore.setSystemBarSurface(visible ? 'surface' : 'reader')
+  },
+  { immediate: true }
+)
+
 onMounted(() => {
   loadDocument()
   window.addEventListener('keydown', handleKeydown)
@@ -918,6 +927,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  settingsStore.setSystemBarSurface('library')
   if (layoutRafId !== null) {
     cancelAnimationFrame(layoutRafId)
   }

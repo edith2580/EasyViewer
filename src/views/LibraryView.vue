@@ -139,6 +139,7 @@ async function handleRemoveBook(book: BookMeta) {
 
 onMounted(async () => {
   await settingsStore.initSettings()
+  settingsStore.setSystemBarSurface('library')
   await bookStore.initLibrary()
 
   const caps = await getPlatformCapabilities()

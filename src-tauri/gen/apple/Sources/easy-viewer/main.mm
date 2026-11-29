@@ -7,12 +7,42 @@
 @property (nonatomic, weak) WKWebView *webView;
 @end
 
+static UIColor *EasyViewerColorFromHex(NSString *hex, UIColor *fallback) {
+    if (![hex isKindOfClass:[NSString class]]) return fallback;
+    NSString *clean = [[hex stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+        stringByReplacingOccurrencesOfString:@"#" withString:@""];
+    if (clean.length != 6) return fallback;
+    unsigned int rgb = 0;
+    if (![[NSScanner scannerWithString:clean] scanHexInt:&rgb]) return fallback;
+    return [UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0
+                           green:((rgb >> 8) & 0xFF) / 255.0
+                            blue:(rgb & 0xFF) / 255.0
+                           alpha:1.0];
+}
+
 @implementation EasyViewerThemeHandler
 
 - (void)userContentController:(WKUserContentController *)userContentController
       didReceiveScriptMessage:(WKScriptMessage *)message {
     if ([message.name isEqualToString:@"easyviewer_theme"]) {
-        NSString *theme = [NSString stringWithFormat:@"%@", message.body];
+        NSString *theme = @"light";
+        NSString *topHex = nil;
+        NSString *bottomHex = nil;
+        if ([message.body isKindOfClass:[NSDictionary class]]) {
+            NSDictionary *dict = (NSDictionary *)message.body;
+            if ([dict[@"theme"] isKindOfClass:[NSString class]]) {
+                theme = dict[@"theme"];
+            }
+            if ([dict[@"topColor"] isKindOfClass:[NSString class]]) {
+                topHex = dict[@"topColor"];
+            }
+            if ([dict[@"bottomColor"] isKindOfClass:[NSString class]]) {
+                bottomHex = dict[@"bottomColor"];
+            }
+        } else {
+            theme = [NSString stringWithFormat:@"%@", message.body];
+        }
+
         dispatch_async(dispatch_get_main_queue(), ^{
             UIWindow *window = self.webView.window;
             if (!window) {
@@ -20,40 +50,47 @@
                     if (w.isKeyWindow) { window = w; break; }
                 }
             }
-            
-            UIColor *bgColor;
+
+            UIColor *defaultTop;
+            UIColor *defaultBottom;
             UIUserInterfaceStyle style;
-            
+
             if ([theme isEqualToString:@"dark"]) {
                 style = UIUserInterfaceStyleDark;
-                bgColor = [UIColor colorWithRed:11.0/255.0 green:15.0/255.0 blue:25.0/255.0 alpha:1.0]; // #0b0f19
+                defaultTop = [UIColor colorWithRed:17.0/255.0 green:24.0/255.0 blue:39.0/255.0 alpha:1.0]; // #111827
+                defaultBottom = [UIColor colorWithRed:11.0/255.0 green:15.0/255.0 blue:25.0/255.0 alpha:1.0]; // #0b0f19
             } else if ([theme isEqualToString:@"sepia"]) {
                 style = UIUserInterfaceStyleLight;
-                bgColor = [UIColor colorWithRed:239.0/255.0 green:228.0/255.0 blue:204.0/255.0 alpha:1.0]; // #efe4cc
+                defaultTop = [UIColor colorWithRed:248.0/255.0 green:241.0/255.0 blue:227.0/255.0 alpha:1.0]; // #f8f1e3
+                defaultBottom = [UIColor colorWithRed:239.0/255.0 green:228.0/255.0 blue:204.0/255.0 alpha:1.0]; // #efe4cc
             } else {
                 style = UIUserInterfaceStyleLight;
-                bgColor = [UIColor colorWithRed:248.0/255.0 green:250.0/255.0 blue:252.0/255.0 alpha:1.0]; // #f8fafc
+                defaultTop = [UIColor colorWithRed:255.0/255.0 green:255.0/255.0 blue:255.0/255.0 alpha:1.0]; // #ffffff
+                defaultBottom = [UIColor colorWithRed:248.0/255.0 green:250.0/255.0 blue:252.0/255.0 alpha:1.0]; // #f8fafc
             }
-            
+
+            UIColor *topColor = topHex ? EasyViewerColorFromHex(topHex, defaultTop) : defaultTop;
+            UIColor *bottomColor = bottomHex ? EasyViewerColorFromHex(bottomHex, defaultBottom) : defaultBottom;
+
             if (@available(iOS 13.0, *)) {
                 if (window) {
                     window.overrideUserInterfaceStyle = style;
                 }
             }
             if (window) {
-                window.backgroundColor = bgColor;
+                window.backgroundColor = topColor;
             }
             if (self.webView) {
-                self.webView.backgroundColor = bgColor;
-                self.webView.scrollView.backgroundColor = bgColor;
+                self.webView.backgroundColor = bottomColor;
+                self.webView.scrollView.backgroundColor = bottomColor;
             }
-            
+
             UIViewController *rootVC = window.rootViewController;
             if (rootVC) {
                 if (@available(iOS 13.0, *)) {
                     rootVC.overrideUserInterfaceStyle = style;
                 }
-                rootVC.view.backgroundColor = bgColor;
+                rootVC.view.backgroundColor = topColor;
                 [rootVC setNeedsStatusBarAppearanceUpdate];
             }
         });
@@ -108,6 +145,7 @@
         }
         self.scrollView.bounces = NO;
         
+        UIColor *lightSurface = [UIColor colorWithRed:255.0/255.0 green:255.0/255.0 blue:255.0/255.0 alpha:1.0];
         UIColor *lightBg = [UIColor colorWithRed:248.0/255.0 green:250.0/255.0 blue:252.0/255.0 alpha:1.0];
         self.opaque = YES;
         self.backgroundColor = lightBg;
@@ -116,14 +154,14 @@
         if (@available(iOS 13.0, *)) {
             self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
         }
-        self.window.backgroundColor = lightBg;
+        self.window.backgroundColor = lightSurface;
         
         UIViewController *rootVC = self.window.rootViewController;
         if (rootVC) {
             if (@available(iOS 13.0, *)) {
                 rootVC.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
             }
-            rootVC.view.backgroundColor = lightBg;
+            rootVC.view.backgroundColor = lightSurface;
             [rootVC setNeedsStatusBarAppearanceUpdate];
         }
     }

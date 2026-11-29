@@ -33,19 +33,46 @@ export const useSettingsStore = defineStore('settings', () => {
     isLoaded.value = true
   }
 
-  let lastAppliedTheme: ThemeMode | null = null
+  let lastAppliedKey: string | null = null
   let saveSettingsTimer: ReturnType<typeof setTimeout> | null = null
+  const systemBarSurface = ref<'library' | 'surface' | 'reader'>('library')
+
+  const THEME_BAR_PALETTE: Record<
+    ThemeMode,
+    { surface: string; bg: string; readerBg: string }
+  > = {
+    light: { surface: '#ffffff', bg: '#f8fafc', readerBg: '#ffffff' },
+    sepia: { surface: '#f8f1e3', bg: '#efe4cc', readerBg: '#f4ecd8' },
+    dark: { surface: '#111827', bg: '#0b0f19', readerBg: '#000000' }
+  }
+
+  function resolveSystemBarColors(
+    theme: ThemeMode,
+    mode: 'library' | 'surface' | 'reader'
+  ): { topColor: string; bottomColor: string; isDark: boolean } {
+    const palette = THEME_BAR_PALETTE[theme] || THEME_BAR_PALETTE.light
+    const isDark = theme === 'dark'
+    if (mode === 'reader') {
+      return { topColor: palette.readerBg, bottomColor: palette.readerBg, isDark }
+    }
+    if (mode === 'surface') {
+      return { topColor: palette.surface, bottomColor: palette.surface, isDark }
+    }
+    return { topColor: palette.surface, bottomColor: palette.bg, isDark }
+  }
 
   function applyGlobalThemeClass(theme: ThemeMode) {
     if (typeof document === 'undefined') return
-    if (lastAppliedTheme === theme && document.documentElement.classList.contains(`theme-${theme}`)) {
+    const { topColor, bottomColor, isDark } = resolveSystemBarColors(theme, systemBarSurface.value)
+    const key = `${theme}:${topColor}:${bottomColor}`
+    if (lastAppliedKey === key && document.documentElement.classList.contains(`theme-${theme}`)) {
       return
     }
-    lastAppliedTheme = theme
+    lastAppliedKey = key
     const root = document.documentElement
     root.classList.remove('theme-light', 'theme-dark', 'theme-sepia', 'dark')
     root.classList.add(`theme-${theme}`)
-    if (theme === 'dark') {
+    if (isDark) {
       root.classList.add('dark')
     }
 
@@ -57,31 +84,39 @@ export const useSettingsStore = defineStore('settings', () => {
         themeMeta.setAttribute('name', 'theme-color')
         document.head.appendChild(themeMeta)
       }
-      const themeColor = theme === 'dark' ? '#111827' : (theme === 'sepia' ? '#f8f1e3' : '#ffffff')
-      themeMeta.setAttribute('content', themeColor)
-      root.style.colorScheme = theme === 'dark' ? 'dark' : 'light'
+      themeMeta.setAttribute('content', topColor)
+      root.style.colorScheme = isDark ? 'dark' : 'light'
     } catch {
       // Ignore if DOM manipulation fails
     }
 
-    // iOS WebKit 네이티브 브릿지 (상태바 스타일 및 윈도우 UIUserInterfaceStyle 동기화)
+    // iOS WebKit 네이티브 브릿지 (상태바 스타일 및 상/하단 배경 컬러 동기화)
     try {
       const iosBridge = (window as any).webkit?.messageHandlers?.easyviewer_theme
       if (iosBridge && typeof iosBridge.postMessage === 'function') {
-        iosBridge.postMessage(theme)
+        iosBridge.postMessage({ theme, topColor, bottomColor, isDark })
       }
     } catch {
       // Ignore if not on iOS WKWebView
     }
 
+    // Android 네이티브 브릿지 (상단 상태바 / 하단 네비게이션바 배경 및 아이콘 컬러 동기화)
     try {
       const androidBridge = (window as any).__EASYVIEWER_ANDROID__
-      if (androidBridge && typeof androidBridge.setSystemBarTheme === 'function') {
+      if (androidBridge && typeof androidBridge.setSystemBarColors === 'function') {
+        androidBridge.setSystemBarColors(topColor, bottomColor, isDark)
+      } else if (androidBridge && typeof androidBridge.setSystemBarTheme === 'function') {
         androidBridge.setSystemBarTheme(theme)
       }
     } catch {
       // Ignore if not on Android WebView
     }
+  }
+
+  function setSystemBarSurface(mode: 'library' | 'surface' | 'reader') {
+    if (systemBarSurface.value === mode) return
+    systemBarSurface.value = mode
+    applyGlobalThemeClass(settings.value.theme)
   }
 
   function setViewMode(mode: ViewMode) {
@@ -166,6 +201,7 @@ export const useSettingsStore = defineStore('settings', () => {
     setFontSize,
     setLineHeight,
     setPageMargin,
+    setSystemBarSurface,
     addTxtTocRule,
     toggleTxtTocRule,
     removeTxtTocRule,
