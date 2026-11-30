@@ -21,8 +21,18 @@ export interface ViewerSettings {
   fontSize: number // px (12 ~ 32)
   lineHeight: number // 1.2 ~ 2.4
   pageMargin: number // px (16 ~ 64)
+  /** Sync automatically with WebDAV (app start, 30 s after reading, going to the background). */
   autoSync: boolean
-  syncEndpoint: string
+  /**
+   * WebDAV sync server, separate from the WebDAV connections used for downloading books.
+   * Its password stays in the credential store (`SYNC_WEBDAV_CREDENTIAL_ID`), never here.
+   */
+  syncWebDavUrl?: string
+  syncWebDavUsername?: string
+  /** Whether the sync password is kept across restarts (OS keychain, or browser storage with consent). */
+  syncWebDavRememberPassword?: boolean
+  /** WebDAV sync: folder on that server holding the sync files, e.g. `/home/easyviewer`. */
+  syncWebDavFolder?: string
   txtTocRules?: TxtTocPatternRule[]
 }
 
@@ -93,6 +103,57 @@ export interface SyncPayload {
   positions: Record<string, ReadingLocation>
   bookmarks: Record<string, BookmarkItem[]>
   settings?: Partial<ViewerSettings>
+}
+
+/**
+ * Book information shared between devices (WebDAV sync). Keyed by `syncKey`
+ * (`sha256:<hex>` of the whole file, or `id:<bookId>` when the hash is unknown), which is the
+ * same on every device for the same file regardless of its name or location.
+ */
+export interface SyncedBookInfo {
+  syncKey: string
+  title: string
+  author: string
+  format: BookFormat
+  fileSize: number
+  fileName?: string
+  contentSha256?: string
+  /** http(s) URL the book was downloaded from, if any (never contains credentials). */
+  sourceUrl?: string
+  lastOpenedAt: number
+}
+
+/** One device's reading state, stored as `<folder>/sync-v2/devices/<deviceId>.json` on WebDAV. */
+export interface DeviceSyncDocument {
+  schema: 'easyviewer.device-sync'
+  version: 2
+  deviceId: string
+  deviceLabel: string
+  updatedAt: number
+  books: Record<string, SyncedBookInfo>
+  /** Keyed by syncKey; `ReadingLocation.bookId` also holds the syncKey here. */
+  positions: Record<string, ReadingLocation>
+  bookmarks: Record<string, BookmarkItem[]>
+  /** syncKey → bookmark locator → deletion time (ms). Stops deleted bookmarks from coming back. */
+  bookmarkTombstones: Record<string, Record<string, number>>
+}
+
+/** A book another device is reading that is not in this device's library. */
+export interface RemoteBookState {
+  info: SyncedBookInfo
+  location?: ReadingLocation
+  /** Label of the device that last moved the reading position. */
+  deviceLabel?: string
+  bookmarkCount: number
+  /** The book file is in the sync folder on the server and can be downloaded to this device. */
+  fileOnServer?: boolean
+}
+
+export interface SyncDeviceSummary {
+  deviceId: string
+  deviceLabel: string
+  updatedAt: number
+  isThisDevice: boolean
 }
 
 export type CredentialScope = 'session' | 'native-secure' | 'web-acknowledged'

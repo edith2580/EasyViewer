@@ -18,7 +18,7 @@ function hasUnsafeControlOrTraversal(raw: string): boolean {
   return segments.some((seg) => seg === '..' || seg === '.')
 }
 
-function encodeBasicAuth(username: string, password?: string): string {
+export function encodeBasicAuth(username: string, password?: string): string {
   if (!username && !password) return ''
   const raw = `${username}:${password || ''}`
   const bytes = new TextEncoder().encode(raw)

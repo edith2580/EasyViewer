@@ -50,6 +50,19 @@ describe('remoteFetch proxy header & timeout forwarding (T061)', () => {
     expect(fetchMock.mock.calls[1]?.[0]).toBe('https://example.com/public.epub')
   })
 
+  it('explains an unreachable proxy instead of the bare "Failed to fetch"', async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch')) as unknown as typeof fetch
+    await expect(remoteFetch('https://example.com/dav/')).rejects.toThrow('EasyViewer 웹 서버에 연결할 수 없어')
+  })
+
+  it('explains a failed direct fetch (CORS / network) after the proxy is absent', async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('Not Found', { status: 404 }))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch')) as unknown as typeof fetch
+    await expect(remoteFetch('https://example.com/dav/')).rejects.toThrow('https://example.com에 직접 연결하지 못했습니다')
+  })
+
   it('refuses direct fallback on unmounted proxy 404 for private-network URLs even with allowPrivateNas', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response('Not Found', { status: 404 }))
     globalThis.fetch = fetchMock as unknown as typeof fetch

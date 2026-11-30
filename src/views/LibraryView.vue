@@ -141,6 +141,7 @@ onMounted(async () => {
   await settingsStore.initSettings()
   settingsStore.setSystemBarSurface('library')
   await bookStore.initLibrary()
+  void bookStore.autoSyncOnStartup()
 
   const caps = await getPlatformCapabilities()
   isDesktop.value = caps.canPickStorageDir
@@ -322,7 +323,7 @@ function formatFileSize(bytes: number): string {
           :style="{ borderColor: 'var(--ev-border)' }"
           @click="fileInputRef?.click()"
         >
-          <Upload class="w-4 h-4 text-indigo-500" />
+          <FolderOpen class="w-4 h-4 text-indigo-500" />
           <span>파일 열기</span>
         </button>
 
@@ -346,7 +347,7 @@ function formatFileSize(bytes: number): string {
             :aria-expanded="showStoragePanel"
             @click="showStoragePanel = !showStoragePanel"
           >
-            <FolderOpen class="w-4 h-4 text-indigo-500" />
+            <FolderCog class="w-4 h-4 text-indigo-500" />
             <span>저장 폴더</span>
           </button>
 
@@ -430,11 +431,11 @@ function formatFileSize(bytes: number): string {
         </div>
 
         <button
-          v-show="false"
           type="button"
-          class="hidden items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-all"
+          data-testid="open-sync-btn"
+          class="flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-all"
           :style="{ borderColor: 'var(--ev-border)' }"
-          title="마지막 읽은 페이지 동기화"
+          title="동기화"
           @click="showSyncModal = true"
         >
           <RefreshCw class="w-4 h-4 text-indigo-500" :class="{ 'animate-spin': bookStore.isSyncing }" />

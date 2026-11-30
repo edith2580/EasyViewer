@@ -333,11 +333,21 @@ export async function remoteFetch(url: string, options: RemoteFetchOptions = {})
           ) as ArrayBuffer
         : options.body
 
-  const proxyRes = await fetch('/__remote_proxy', {
-    method: proxyBody ? 'POST' : 'GET',
-    headers: proxyHeaders,
-    body: proxyBody
-  })
+  let proxyRes: Response
+  try {
+    proxyRes = await fetch('/__remote_proxy', {
+      method: proxyBody ? 'POST' : 'GET',
+      headers: proxyHeaders,
+      body: proxyBody
+    })
+  } catch {
+    // The browser's bare "Failed to fetch": the page's own server (which relays remote requests)
+    // is not reachable, so nothing was sent to the remote server.
+    throw new Error(
+      'EasyViewer 웹 서버에 연결할 수 없어 원격 서버로 요청을 보내지 못했습니다. ' +
+        '앱 서버가 실행 중인지 확인하고 페이지를 새로 고친 뒤 다시 시도해 주세요.'
+    )
+  }
 
   const isProxyHandled = proxyRes.headers.get('x-easyviewer-proxy') === '1'
   if (proxyRes.status !== 404 || isProxyHandled) {
@@ -377,9 +387,16 @@ export async function remoteFetch(url: string, options: RemoteFetchOptions = {})
     )
   }
 
-  return fetch(validated.url.toString(), {
-    method,
-    headers: options.headers,
-    body: proxyBody
-  })
+  try {
+    return await fetch(validated.url.toString(), {
+      method,
+      headers: options.headers,
+      body: proxyBody
+    })
+  } catch {
+    throw new Error(
+      `브라우저에서 ${origin}에 직접 연결하지 못했습니다(네트워크 오류 또는 서버의 CORS 미허용). ` +
+        '데스크톱·모바일 앱이나 개발 서버(npm run dev)에서 다시 시도해 주세요.'
+    )
+  }
 }

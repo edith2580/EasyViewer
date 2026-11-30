@@ -5,17 +5,37 @@ import SyncModal from '@/components/library/SyncModal.vue'
 import { useBookStore } from '@/stores/useBookStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { RemoteFetchConsentError } from '@/services/network/remoteFetch'
+import type { RemoteBookState } from '@/types'
 import * as remoteFetchModule from '@/services/network/remoteFetch'
+import * as webdavServiceModule from '@/services/network/webdavService'
+import {
+  getSyncWebDavPassword,
+  removeSyncWebDavPassword,
+  setSyncWebDavPassword
+} from '@/services/sync/syncAccount'
 
-describe('SyncModal consent & error handling (T062)', () => {
-  beforeEach(() => {
+/** Credential and storage calls go through (fake) IndexedDB, which needs several macrotask turns. */
+async function settle() {
+  for (let i = 0; i < 20; i++) await flushPromises()
+}
+
+async function useSyncAccount(url: string) {
+  const s = useSettingsStore().settings
+  s.syncWebDavUrl = url
+  s.syncWebDavUsername = 'reader'
+  s.syncWebDavRememberPassword = false
+  await setSyncWebDavPassword('secret', { remember: false })
+}
+
+describe('SyncModal WebDAV consent & error handling (T062)', () => {
+  beforeEach(async () => {
     setActivePinia(createPinia())
     vi.restoreAllMocks()
+    await removeSyncWebDavPassword()
   })
 
   it('shows error banner on handleRunSync failure and grants TrustedRemoteHostConsent + retries sync', async () => {
-    const settingsStore = useSettingsStore()
-    settingsStore.settings.syncEndpoint = 'http://192.168.1.50:8080/sync'
+    await useSyncAccount('http://192.168.1.50:5005/webdav')
 
     const bookStore = useBookStore()
     const syncSpy = vi
@@ -23,18 +43,18 @@ describe('SyncModal consent & error handling (T062)', () => {
       .mockRejectedValueOnce(
         new RemoteFetchConsentError(
           'PRIVATE_NETWORK_CONFIRM_REQUIRED',
-          'http://192.168.1.50:8080',
+          'http://192.168.1.50:5005',
           '사설 네트워크 접근에는 사용자 승인이 필요합니다.'
         )
       )
       .mockResolvedValueOnce({
         updatedCount: 2,
-        message: '원격 서버 동기화 완료 (2건 갱신)'
+        message: 'WebDAV 동기화 완료 (다른 기기 1대 · 2권 위치 갱신)'
       })
     const grantSpy = vi
       .spyOn(remoteFetchModule, 'grantHostConsent')
       .mockResolvedValue({
-        hostKey: 'http://192.168.1.50:8080',
+        hostKey: 'http://192.168.1.50:5005',
         allowPrivateNetwork: true,
         allowSelfSignedTls: false,
         consentedAt: Date.now()
@@ -44,35 +64,42 @@ describe('SyncModal consent & error handling (T062)', () => {
       props: { open: true }
     })
 
+    await settle()
     const runBtn = wrapper.find('[data-testid="run-sync-btn"]')
     expect(runBtn.exists()).toBe(true)
-    await runBtn.trigger('click')
-    await flushPromises()
+    // The HTTP sync-server mode is gone, and sync no longer picks a download connection.
+    expect(wrapper.find('[data-testid="sync-provider-endpoint"]').exists()).toBe(false)
+    expect(wrapper.find('#sync-token-input').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="sync-webdav-connection"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="sync-webdav-summary-url"]').text()).toBe(
+      'http://192.168.1.50:5005/webdav'
+    )
+    // Opening the screen already synced (no button press) and hit the approval request.
+    expect(syncSpy).toHaveBeenCalledTimes(1)
 
     expect(wrapper.find('[data-testid="sync-consent-banner"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('http://192.168.1.50:8080')
+    expect(wrapper.text()).toContain('http://192.168.1.50:5005')
 
     await wrapper.find('[data-testid="approve-sync-consent-btn"]').trigger('click')
-    await flushPromises()
+    await settle()
 
-    expect(grantSpy).toHaveBeenCalledWith('http://192.168.1.50:8080/sync', {
+    expect(grantSpy).toHaveBeenCalledWith('http://192.168.1.50:5005/webdav', {
       allowPrivateNetwork: true,
       allowSelfSignedTls: undefined
     })
     expect(syncSpy).toHaveBeenCalledTimes(2)
     expect(wrapper.find('[data-testid="sync-consent-banner"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('원격 서버 동기화 완료 (2건 갱신)')
+    expect(wrapper.text()).toContain('WebDAV 동기화 완료 (다른 기기 1대 · 2권 위치 갱신)')
   })
 
   it('renders error message without unhandled rejection when BLOCKED_HIGH_RISK occurs', async () => {
-    const settingsStore = useSettingsStore()
-    settingsStore.settings.syncEndpoint = 'http://127.0.0.1:8080/sync'
+    await useSyncAccount('http://127.0.0.1:5005/webdav')
 
     const bookStore = useBookStore()
-    vi.spyOn(bookStore, 'syncNow').mockRejectedValueOnce(
+    vi.spyOn(bookStore, 'syncNow').mockRejectedValue(
       new RemoteFetchConsentError(
         'BLOCKED_HIGH_RISK',
-        'http://127.0.0.1:8080',
+        'http://127.0.0.1:5005',
         '보안 정책에 의해 차단된 내부 네트워크 주소입니다.'
       )
     )
@@ -80,11 +107,184 @@ describe('SyncModal consent & error handling (T062)', () => {
     const wrapper = mount(SyncModal, {
       props: { open: true }
     })
+    await settle()
+    // Shown right after opening (the open-time sync), and again after pressing the button.
+    expect(wrapper.find('[data-testid="sync-error-banner"]').text()).toContain('차단')
 
     await wrapper.find('[data-testid="run-sync-btn"]').trigger('click')
-    await flushPromises()
+    await settle()
 
     expect(wrapper.find('[data-testid="sync-consent-banner"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="sync-error-banner"]').text()).toContain('차단')
+  })
+})
+
+describe('SyncModal sync WebDAV account (separate from download connections)', () => {
+  beforeEach(async () => {
+    setActivePinia(createPinia())
+    vi.restoreAllMocks()
+    await removeSyncWebDavPassword()
+  })
+
+  it('registers its own server from the form, then syncs', async () => {
+    const historySpy = vi.spyOn(webdavServiceModule, 'saveWebDavConnection')
+    const bookStore = useBookStore()
+    const syncSpy = vi.spyOn(bookStore, 'syncNow').mockResolvedValue({
+      updatedCount: 0,
+      message: 'WebDAV 동기화 완료 (다른 기기 0대 · 0권 위치 갱신)'
+    })
+
+    const wrapper = mount(SyncModal, { props: { open: true } })
+    await settle()
+
+    // Nothing registered: the form is shown and there is nothing to run yet.
+    expect(wrapper.find('[data-testid="sync-webdav-form"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="run-sync-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="sync-webdav-cancel"]').exists()).toBe(false)
+
+    await wrapper.find('[data-testid="sync-webdav-url"]').setValue(' https://nas.example.com/dav/ ')
+    await wrapper.find('[data-testid="sync-webdav-username"]').setValue('reader')
+    await wrapper.find('[data-testid="sync-webdav-password"]').setValue('pw-1')
+
+    // Web build: remembering the password needs the browser-storage consent.
+    await wrapper.find('[data-testid="sync-webdav-form"]').trigger('submit')
+    await settle()
+    expect(wrapper.find('[data-testid="sync-webdav-form-error"]').text()).toContain('동의')
+    expect(syncSpy).not.toHaveBeenCalled()
+
+    await wrapper.find('[data-testid="sync-webdav-consent"]').setValue(true)
+    await wrapper.find('[data-testid="sync-webdav-form"]').trigger('submit')
+    await settle()
+
+    const s = useSettingsStore().settings
+    expect(s.syncWebDavUrl).toBe('https://nas.example.com/dav')
+    expect(s.syncWebDavUsername).toBe('reader')
+    expect(s.syncWebDavFolder).toBe('/home/easyviewer')
+    expect(await getSyncWebDavPassword()).toBe('pw-1')
+    expect(historySpy).not.toHaveBeenCalled()
+    expect(syncSpy).toHaveBeenCalledTimes(1)
+
+    expect(wrapper.find('[data-testid="sync-webdav-form"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="sync-webdav-summary-url"]').text()).toBe('https://nas.example.com/dav')
+    expect(wrapper.find('[data-testid="sync-webdav-summary"]').text()).toContain('저장됨')
+    expect(wrapper.find('[data-testid="run-sync-btn"]').exists()).toBe(true)
+  })
+
+  it('edits keep the stored password when the field is left empty', async () => {
+    await useSyncAccount('https://nas.example.com/dav')
+    const bookStore = useBookStore()
+    vi.spyOn(bookStore, 'syncNow').mockResolvedValue({ updatedCount: 0, message: 'ok' })
+
+    const wrapper = mount(SyncModal, { props: { open: true } })
+    await settle()
+
+    await wrapper.find('[data-testid="sync-webdav-edit"]').trigger('click')
+    expect((wrapper.find('[data-testid="sync-webdav-url"]').element as HTMLInputElement).value).toBe(
+      'https://nas.example.com/dav'
+    )
+    expect((wrapper.find('[data-testid="sync-webdav-password"]').element as HTMLInputElement).value).toBe('')
+    await wrapper.find('[data-testid="sync-webdav-folder"]').setValue('/books/sync/')
+    await wrapper.find('[data-testid="sync-webdav-form"]').trigger('submit')
+    await settle()
+
+    expect(useSettingsStore().settings.syncWebDavFolder).toBe('/books/sync')
+    expect(await getSyncWebDavPassword()).toBe('secret')
+  })
+
+  it('flags a missing password', async () => {
+    const s = useSettingsStore().settings
+    s.syncWebDavUrl = 'https://nas.example.com/dav'
+    s.syncWebDavUsername = 'reader'
+
+    const wrapper = mount(SyncModal, { props: { open: true } })
+    await settle()
+
+    expect(wrapper.find('[data-testid="sync-webdav-password-hint"]').exists()).toBe(true)
+  })
+
+  it('disconnects after a second press and forgets the password', async () => {
+    await useSyncAccount('https://nas.example.com/dav')
+    vi.spyOn(useBookStore(), 'syncNow').mockResolvedValue({ updatedCount: 0, message: 'ok' })
+
+    const wrapper = mount(SyncModal, { props: { open: true } })
+    await settle()
+
+    const disconnect = wrapper.find('[data-testid="sync-webdav-disconnect"]')
+    await disconnect.trigger('click')
+    expect(useSettingsStore().settings.syncWebDavUrl).toBe('https://nas.example.com/dav')
+
+    await wrapper.find('[data-testid="sync-webdav-disconnect"]').trigger('click')
+    await settle()
+
+    expect(useSettingsStore().settings.syncWebDavUrl).toBe('')
+    expect(await getSyncWebDavPassword()).toBe('')
+    expect(wrapper.find('[data-testid="sync-webdav-form"]').exists()).toBe(true)
+    expect((wrapper.find('[data-testid="sync-webdav-url"]').element as HTMLInputElement).value).toBe('')
+  })
+})
+
+describe('SyncModal books read on other devices', () => {
+  beforeEach(async () => {
+    setActivePinia(createPinia())
+    vi.restoreAllMocks()
+    await removeSyncWebDavPassword()
+  })
+
+  function remoteBook(key: string, title: string, fileOnServer: boolean): RemoteBookState {
+    return {
+      info: { syncKey: key, title, author: '', format: 'txt', fileSize: 10, lastOpenedAt: 1 },
+      location: { bookId: key, locator: 'offset:1', percentage: 40, updatedAt: 1, deviceId: 'dev-phone' },
+      bookmarkCount: 0,
+      fileOnServer
+    }
+  }
+
+  it('does not sync on open when no server is registered', async () => {
+    const syncSpy = vi.spyOn(useBookStore(), 'syncNow')
+    mount(SyncModal, { props: { open: true } })
+    await settle()
+    expect(syncSpy).not.toHaveBeenCalled()
+  })
+
+  it('downloads every selected book with one button, and keeps going after a failure', async () => {
+    await useSyncAccount('https://nas.example.com/dav')
+    const bookStore = useBookStore()
+    const keyA = `sha256:${'a'.repeat(64)}`
+    const keyB = `sha256:${'b'.repeat(64)}`
+    const keyC = `sha256:${'c'.repeat(64)}`
+    // The open-time sync fills the list, as a real sync would.
+    vi.spyOn(bookStore, 'syncNow').mockImplementation(async () => {
+      bookStore.remoteOnlyBooks = [
+        remoteBook(keyA, '첫 책', true),
+        remoteBook(keyB, '둘째 책', true),
+        remoteBook(keyC, '파일 없는 책', false)
+      ]
+      return { updatedCount: 0, message: 'ok' }
+    })
+    vi.spyOn(bookStore, 'refreshRemoteOnlyFromCache').mockResolvedValue()
+    const downloadSpy = vi.spyOn(bookStore, 'downloadSyncedBook').mockImplementation(async (key) => {
+      if (key === keyB) throw new Error('네트워크 오류')
+      bookStore.remoteOnlyBooks = bookStore.remoteOnlyBooks.filter((r) => r.info.syncKey !== key)
+      return { id: 'local-a', title: '첫 책', author: '', format: 'txt', fileSize: 10, addedAt: 1, lastOpenedAt: 1 }
+    })
+
+    const wrapper = mount(SyncModal, { props: { open: true } })
+    await settle()
+
+    // Only books whose file is on the server can be ticked.
+    expect(wrapper.findAll('[data-testid="remote-book-select"]')).toHaveLength(2)
+    const downloadBtn = wrapper.find('[data-testid="remote-book-download-selected"]')
+    expect((downloadBtn.element as HTMLButtonElement).disabled).toBe(true)
+
+    await wrapper.find('[data-testid="remote-book-select-all"]').setValue(true)
+    expect(downloadBtn.text()).toContain('선택한 2권 받기')
+    await downloadBtn.trigger('click')
+    await settle()
+
+    expect(downloadSpy.mock.calls.map((c) => c[0])).toEqual([keyA, keyB])
+    expect(wrapper.find('[data-testid="remote-book-feedback"]').text()).toContain('첫 책')
+    expect(wrapper.find('[data-testid="remote-book-error"]').text()).toContain('둘째 책: 네트워크 오류')
+    // The downloaded book left the list and its tick went with it; the failed one stays ticked.
+    expect(wrapper.find('[data-testid="remote-book-download-selected"]').text()).toContain('선택한 1권 받기')
   })
 })

@@ -16,6 +16,17 @@ use url::Url;
 
 const MAX_BOOK_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_REQUEST_BODY_BYTES: usize = 1024 * 1024;
+/// `PUT` may carry a whole book file (WebDAV sync uploads books so other devices can fetch them).
+const MAX_UPLOAD_BODY_BYTES: usize = 64 * 1024 * 1024;
+
+/// Largest request body allowed for `method`: book uploads (`PUT`) get more room than anything else.
+fn max_request_body_bytes(method: &reqwest::Method) -> usize {
+    if method == reqwest::Method::PUT {
+        MAX_UPLOAD_BODY_BYTES
+    } else {
+        MAX_REQUEST_BODY_BYTES
+    }
+}
 const MAX_REDIRECTS: usize = 5;
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 const CONNECT_TIMEOUT_SECS: u64 = 10;
@@ -183,7 +194,7 @@ pub fn classify_ip_str(raw: &str) -> Result<IpClassification, String> {
 fn is_allowed_method(method: &str) -> Result<reqwest::Method, String> {
     let upper = method.trim().to_ascii_uppercase();
     match upper.as_str() {
-        "GET" | "HEAD" | "OPTIONS" | "PROPFIND" | "POST" => {
+        "GET" | "HEAD" | "OPTIONS" | "PROPFIND" | "POST" | "PUT" | "MKCOL" => {
             reqwest::Method::from_bytes(upper.as_bytes()).map_err(|e| e.to_string())
         }
         _ => Err(format!("METHOD_NOT_ALLOWED: 허용되지 않은 HTTP 메서드입니다: {upper}")),
@@ -1643,8 +1654,12 @@ async fn safe_remote_fetch(request: SafeRemoteFetchRequest) -> Result<tauri::ipc
             .map_err(|e| format!("INVALID_BODY: 요청 본문 Base64 디코딩 실패: {e}"))?,
         _ => Vec::new(),
     };
-    if body_bytes.len() > MAX_REQUEST_BODY_BYTES {
-        return Err("PAYLOAD_TOO_LARGE: 요청 본문이 허용 상한(1 MiB)을 초과했습니다.".into());
+    let body_limit = max_request_body_bytes(&method);
+    if body_bytes.len() > body_limit {
+        return Err(format!(
+            "PAYLOAD_TOO_LARGE: 요청 본문이 허용 상한({} MiB)을 초과했습니다.",
+            body_limit / (1024 * 1024)
+        ));
     }
 
     let mut header_map = HeaderMap::new();
@@ -1987,8 +2002,16 @@ mod tests {
     fn checks_methods_and_book_extensions() {
         assert!(is_allowed_method("GET").is_ok());
         assert!(is_allowed_method("propfind").is_ok());
+        // WebDAV sync writes its device document and creates its folder.
+        assert!(is_allowed_method("PUT").is_ok());
+        assert!(is_allowed_method("mkcol").is_ok());
+        assert!(is_allowed_method("DELETE").is_err());
         assert!(is_allowed_method("TRACE").is_err());
         assert!(is_allowed_method("CONNECT").is_err());
+        // Only PUT (book upload) gets the larger body limit.
+        assert_eq!(max_request_body_bytes(&reqwest::Method::PUT), 64 * 1024 * 1024);
+        assert_eq!(max_request_body_bytes(&reqwest::Method::POST), 1024 * 1024);
+        assert_eq!(max_request_body_bytes(&reqwest::Method::from_bytes(b"PROPFIND").unwrap()), 1024 * 1024);
         assert!(is_supported_book_extension(Path::new("/tmp/book.epub")));
         assert!(is_supported_book_extension(Path::new("/tmp/BOOK.TXT")));
         assert!(!is_supported_book_extension(Path::new("/tmp/payload.exe")));

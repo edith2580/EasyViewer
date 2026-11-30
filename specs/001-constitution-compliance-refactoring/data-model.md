@@ -16,7 +16,7 @@
 | **`BookMeta`** | `platformStorage` (`library_books`) | `id`, `title`, `author`, `format` (`'txt' \| 'epub'`), `fileSize`, `isOfflineCached`, `fileName?`, `storedPath?`, `addedAt`, `lastOpenedAt`, `lastLocation?` | `id` 고유, `fileSize >= 0`, `format`은 `'txt'` 또는 `'epub'`만 허용 |
 | **`ReadingLocation`** | `BookMeta.lastLocation` 및 `SyncPayload.positions` | `bookId`, `locator`, `percentage` (`0~100`), `chapterTitle?`, `updatedAt`, `deviceId` | `0 <= percentage <= 100`, 동기화 병합 시 `remote.updatedAt > local.updatedAt` 우선 |
 | **`BookmarkItem`** | `platformStorage` (`library_bookmarks`) | `id`, `bookId`, `locator`, `percentage`, `title`, `excerpt`, `createdAt` | `bookId` 기준 정렬, 중복 `id` 금지 |
-| **`ViewerSettings`** | `platformStorage` (`viewer_settings`) | `viewMode` (`'scroll' \| 'paginated'`), `theme` (`'light' \| 'dark' \| 'sepia'`), `fontFamily`, `fontSize` (`12~32`), `lineHeight` (`1.2~2.4`), `pageMargin` (`16~64`), `autoSync`, `syncEndpoint` | 범위 클램핑 유지, 테마는 `light`/`dark`/`sepia` 3종 지원 |
+| **`ViewerSettings`** | `platformStorage` (`viewer_settings`) | `viewMode` (`'scroll' \| 'paginated'`), `theme` (`'light' \| 'dark' \| 'sepia'`), `fontFamily`, `fontSize` (`12~32`), `lineHeight` (`1.2~2.4`), `pageMargin` (`16~64`), `autoSync`, `syncWebDavUrl?`, `syncWebDavUsername?`, `syncWebDavRememberPassword?`, `syncWebDavFolder?` (동기화용 WebDAV 비밀번호는 설정이 아니라 자격 증명 저장소 `sync-webdav`에 저장) | 범위 클램핑 유지, 테마는 `light`/`dark`/`sepia` 3종 지원 |
 
 ---
 

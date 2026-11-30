@@ -49,6 +49,15 @@ const bookBookmarks = computed(() => bookStore.getBookBookmarks(bookId.value))
 const isLoading = ref(true)
 const loadError = ref('')
 const toastMsg = ref('')
+/** A newer reading position from another device, offered (not forced) after opening the book. */
+const remoteOffer = ref<{
+  locator: string
+  percentage: number
+  chapterTitle?: string
+  deviceLabel: string
+} | null>(null)
+/** `updatedAt` of the position the book was opened at; only newer remote positions are offered. */
+let openBaselineUpdatedAt = 0
 
 // Drawer & Settings UI states
 const drawerOpen = ref(false)
@@ -355,6 +364,7 @@ async function loadDocument() {
   }
 
   const savedLoc = bookStore.positions[book.id]
+  openBaselineUpdatedAt = savedLoc?.updatedAt ?? 0
   const initialLocator = savedLoc?.locator || ''
   const initialPercentage = savedLoc?.percentage ?? 0
   currentLocator.value = initialLocator
@@ -789,22 +799,67 @@ async function handleSelectSearchResult(hit: SearchResultItem, query: string) {
   }
 }
 
-async function handleQuickSync() {
-  const res = await bookStore.syncNow()
-  const syncedLoc = bookStore.positions[bookId.value]
-  if (syncedLoc && syncedLoc.locator !== currentLocator.value) {
-    if (currentBook.value?.format === 'epub') {
-      await epubEngine?.goTo(syncedLoc.locator)
+async function goToLocator(locator: string) {
+  if (currentBook.value?.format === 'epub') {
+    await epubEngine?.goTo(locator)
+  } else {
+    const offset = parseOffsetLocator(locator)
+    if (settingsStore.settings.viewMode === 'paginated') {
+      goToTxtPageOffset(offset)
     } else {
-      const offset = parseOffsetLocator(syncedLoc.locator)
-      if (settingsStore.settings.viewMode === 'paginated') {
-        goToTxtPageOffset(offset)
-      } else {
-        await scrollToTxtOffset(offset)
-      }
+      await scrollToTxtOffset(offset)
     }
   }
-  showToast(res.message)
+}
+
+async function handleQuickSync() {
+  remoteOffer.value = null
+  try {
+    const res = await bookStore.syncNow()
+    const syncedLoc = bookStore.positions[bookId.value]
+    if (syncedLoc && syncedLoc.locator !== currentLocator.value) {
+      await goToLocator(syncedLoc.locator)
+    }
+    showToast(res.message)
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : '동기화 중 오류가 발생했습니다.')
+  }
+}
+
+/**
+ * After the book is open: sync in the background and, if another device has read further since,
+ * offer to jump there (the reader never moves on its own).
+ */
+async function offerNewerRemotePosition() {
+  const book = currentBook.value
+  if (!book || loadError.value || !bookStore.isAutoSyncActive()) return
+  try {
+    await bookStore.syncNow()
+  } catch {
+    return // Auto-sync problems are shown in the sync screen, not over the page.
+  }
+  if (currentBook.value?.id !== book.id) return
+  const offer = await bookStore.findNewerRemotePosition(
+    book.id,
+    openBaselineUpdatedAt,
+    currentLocator.value
+  )
+  if (offer) {
+    remoteOffer.value = {
+      locator: offer.location.locator,
+      percentage: offer.location.percentage,
+      chapterTitle: offer.location.chapterTitle,
+      deviceLabel: offer.deviceLabel
+    }
+  }
+}
+
+async function acceptRemoteOffer() {
+  const offer = remoteOffer.value
+  remoteOffer.value = null
+  if (!offer) return
+  await goToLocator(offer.locator)
+  showToast(`${offer.deviceLabel}에서 읽던 위치로 이동했습니다.`)
 }
 
 function handleKeydown(e: KeyboardEvent) {
@@ -927,7 +982,7 @@ watch(
 )
 
 onMounted(() => {
-  loadDocument()
+  void loadDocument().then(offerNewerRemotePosition)
   window.addEventListener('keydown', handleKeydown)
   window.addEventListener('resize', handleResize)
 })
@@ -1286,6 +1341,35 @@ onBeforeUnmount(() => {
       class="fixed bottom-16 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-medium shadow-xl"
     >
       {{ toastMsg }}
+    </div>
+
+    <!-- Newer position from another device -->
+    <div
+      v-if="remoteOffer"
+      data-testid="remote-position-offer"
+      role="status"
+      class="fixed left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-md flex items-center gap-3 px-4 py-3 rounded-2xl bg-slate-900 text-white text-xs shadow-xl"
+      :style="{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 4.5rem)' }"
+    >
+      <span class="flex-1 min-w-0 leading-relaxed">
+        {{ remoteOffer.deviceLabel }}에서 <b>{{ remoteOffer.percentage }}%</b>까지 읽었습니다<template v-if="remoteOffer.chapterTitle"> · {{ remoteOffer.chapterTitle }}</template>
+      </span>
+      <button
+        type="button"
+        data-testid="remote-position-accept"
+        class="px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 font-semibold shrink-0"
+        @click="acceptRemoteOffer"
+      >
+        이동
+      </button>
+      <button
+        type="button"
+        class="px-2 py-1.5 rounded-lg opacity-70 hover:opacity-100 shrink-0"
+        aria-label="닫기"
+        @click="remoteOffer = null"
+      >
+        ✕
+      </button>
     </div>
   </div>
 </template>

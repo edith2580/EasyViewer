@@ -3,8 +3,10 @@ import dns from 'node:dns'
 import http from 'node:http'
 import https from 'node:https'
 
-const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'PROPFIND', 'POST'])
+const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'PROPFIND', 'POST', 'PUT', 'MKCOL'])
 const DEFAULT_MAX_REQUEST_BODY_BYTES = 1024 * 1024
+/** `PUT` may carry a whole book file (WebDAV sync uploads books so other devices can fetch them). */
+const MAX_UPLOAD_BODY_BYTES = 64 * 1024 * 1024
 const HARD_MAX_RESPONSE_BODY_BYTES = 256 * 1024 * 1024
 const DEFAULT_MAX_RESPONSE_BODY_BYTES = HARD_MAX_RESPONSE_BODY_BYTES
 const DEFAULT_TIMEOUT_MS = 30_000
@@ -323,7 +325,13 @@ function collectRequestBody(req, maxBytes) {
       if (received > maxBytes) {
         finished = true
         req.resume()
-        reject(makeProxyError('요청 본문이 허용 상한(1 MiB)을 초과했습니다.', 413, 'PAYLOAD_TOO_LARGE'))
+        reject(
+          makeProxyError(
+            `요청 본문이 허용 상한(${Math.round(maxBytes / (1024 * 1024))} MiB)을 초과했습니다.`,
+            413,
+            'PAYLOAD_TOO_LARGE'
+          )
+        )
         return
       }
       chunks.push(chunk)
@@ -446,7 +454,10 @@ export function createRemoteProxyHandler({
 
     let requestBody
     try {
-      requestBody = await collectRequestBody(req, maxRequestBodyBytes)
+      requestBody = await collectRequestBody(
+        req,
+        overrideMethod === 'PUT' ? Math.max(maxRequestBodyBytes, MAX_UPLOAD_BODY_BYTES) : maxRequestBodyBytes
+      )
     } catch (err) {
       failAndFinish(err.statusCode || 413, err.message, err.code || 'PAYLOAD_TOO_LARGE')
       return

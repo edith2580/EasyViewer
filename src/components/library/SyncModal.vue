@@ -1,15 +1,31 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useBookStore } from '@/stores/useBookStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
-import { isTauriEnv, platformCredential } from '@/services/platform'
-import { SYNC_TOKEN_CREDENTIAL_ID } from '@/services/sync/syncService'
+import { DEFAULT_WEBDAV_SYNC_FOLDER, MAX_BOOK_UPLOAD_BYTES } from '@/services/sync/webdavSync'
+import { getSyncWebDavPassword } from '@/services/sync/syncAccount'
+import { getPlatformCapabilities } from '@/services/platform'
 import {
   describeTlsConsent,
   grantHostConsent,
   RemoteFetchConsentError
 } from '@/services/network/remoteFetch'
-import { ArrowLeft, RefreshCw, Cloud, Copy, Upload, Check } from 'lucide-vue-next'
+import {
+  ArrowLeft,
+  RefreshCw,
+  Cloud,
+  Download,
+  Upload,
+  Check,
+  HardDrive,
+  Smartphone,
+  BookOpen,
+  Pencil,
+  Unlink,
+  Eye,
+  EyeOff,
+  ChevronRight
+} from 'lucide-vue-next'
 
 const props = defineProps<{
   open: boolean
@@ -26,38 +42,156 @@ const syncSnapshotJson = ref('')
 const feedbackMsg = ref('')
 const errorMsg = ref('')
 const copied = ref(false)
-/** Optional sync server access token (Bearer). Kept in the OS credential store, never in settings. */
-const syncToken = ref('')
+
+// ---- Sync WebDAV account (separate from the download WebDAV connections) ----------------------
+
+const hasSecureCredentialStore = ref(false)
+/** Whether a password for the sync account is available right now (keychain, browser or session). */
+const hasStoredPassword = ref(false)
+const isEditing = ref(false)
+const isSaving = ref(false)
+const confirmDisconnect = ref(false)
+const showPassword = ref(false)
+const form = ref({
+  url: '',
+  username: '',
+  password: '',
+  folder: DEFAULT_WEBDAV_SYNC_FOLDER,
+  rememberPassword: true,
+  webStorageConsent: false
+})
+const formError = ref('')
+
+const syncAccount = computed(() => {
+  const s = settingsStore.settings
+  if (!s.syncWebDavUrl) return null
+  return {
+    url: s.syncWebDavUrl,
+    username: s.syncWebDavUsername ?? '',
+    folder: s.syncWebDavFolder || DEFAULT_WEBDAV_SYNC_FOLDER,
+    rememberPassword: s.syncWebDavRememberPassword !== false
+  }
+})
+
+const showForm = computed(() => isEditing.value || !syncAccount.value)
+const passwordMissing = computed(
+  () => Boolean(syncAccount.value?.username) && !hasStoredPassword.value
+)
+
+async function refreshPasswordState() {
+  try {
+    hasStoredPassword.value = Boolean(await getSyncWebDavPassword())
+  } catch {
+    hasStoredPassword.value = false
+  }
+}
+
+function startEditing() {
+  const account = syncAccount.value
+  form.value = {
+    url: account?.url ?? '',
+    username: account?.username ?? '',
+    password: '',
+    folder: account?.folder ?? (settingsStore.settings.syncWebDavFolder || DEFAULT_WEBDAV_SYNC_FOLDER),
+    rememberPassword: account ? account.rememberPassword : true,
+    // A remembered web password means consent was already given; do not ask again on every edit.
+    webStorageConsent: Boolean(account?.rememberPassword && !hasSecureCredentialStore.value)
+  }
+  formError.value = ''
+  showPassword.value = false
+  confirmDisconnect.value = false
+  isEditing.value = true
+}
+
+function cancelEditing() {
+  isEditing.value = false
+  formError.value = ''
+  form.value.password = ''
+}
+
+async function handleSaveAccount() {
+  formError.value = ''
+  const f = form.value
+  if (!f.url.trim()) {
+    formError.value = 'WebDAV 서버 주소를 입력해 주세요.'
+    return
+  }
+  const isNewAccount = !syncAccount.value
+  if (f.username.trim() && !f.password && (isNewAccount || !hasStoredPassword.value)) {
+    formError.value = '비밀번호를 입력해 주세요.'
+    return
+  }
+  if (f.rememberPassword && !hasSecureCredentialStore.value && !f.webStorageConsent) {
+    formError.value = '웹 환경에서 비밀번호를 기억하려면 브라우저 저장소 안내에 동의해 주세요.'
+    return
+  }
+  isSaving.value = true
+  try {
+    await bookStore.saveSyncWebDavAccount({
+      url: f.url,
+      username: f.username,
+      password: f.password,
+      folder: f.folder,
+      rememberPassword: f.rememberPassword,
+      webStorageConsent: f.webStorageConsent
+    })
+  } catch (err: unknown) {
+    formError.value = err instanceof Error ? err.message : '동기화 서버를 저장하지 못했습니다.'
+    return
+  } finally {
+    isSaving.value = false
+  }
+  form.value.password = ''
+  isEditing.value = false
+  await refreshPasswordState()
+  // Sync right away so a wrong address or password shows up now.
+  await handleRunSync()
+}
+
+async function handleDisconnect() {
+  if (!confirmDisconnect.value) {
+    confirmDisconnect.value = true
+    return
+  }
+  confirmDisconnect.value = false
+  await bookStore.disconnectSyncWebDav()
+  await refreshPasswordState()
+  startEditing() // a blank form for registering again
+  feedbackMsg.value = '동기화 서버 연결을 해제했습니다. 이 기기의 서재와 읽기 위치는 그대로 남습니다.'
+  errorMsg.value = ''
+  pendingConsentPrompt.value = null
+}
 
 watch(
   () => props.open,
   async (isOpen) => {
     if (!isOpen) return
+    isEditing.value = false
+    confirmDisconnect.value = false
+    formError.value = ''
     try {
-      syncToken.value = await platformCredential.getPassword(SYNC_TOKEN_CREDENTIAL_ID)
+      hasSecureCredentialStore.value = (await getPlatformCapabilities()).hasSecureCredentialStore
     } catch {
-      syncToken.value = ''
+      hasSecureCredentialStore.value = false
     }
+    await refreshPasswordState()
+    if (!syncAccount.value) startEditing()
+    await bookStore.refreshRemoteOnlyFromCache()
+    // Opening this screen is a sync: the list of books read elsewhere is always current
+    // without pressing "지금 동기화" (errors and approval requests show as for a manual sync).
+    if (syncAccount.value && !passwordMissing.value) void handleRunSync()
   },
   { immediate: true }
 )
 
-/**
- * Saved on input change (blur), which happens before the sync button's click; the credential
- * service updates its in-memory copy synchronously, so the next sync already uses the new value.
- */
-async function saveSyncToken() {
-  const token = syncToken.value.trim()
-  try {
-    if (!token) {
-      await platformCredential.removePassword(SYNC_TOKEN_CREDENTIAL_ID)
-      return
-    }
-    // App: OS keychain. Web: this session only (no browser-storage persistence of secrets).
-    await platformCredential.setPassword(SYNC_TOKEN_CREDENTIAL_ID, token, { remember: isTauriEnv() })
-  } catch (err) {
-    errorMsg.value = `액세스 토큰을 저장하지 못했습니다: ${err instanceof Error ? err.message : String(err)}`
-  }
+function formatTime(ms: number): string {
+  if (!ms) return '-'
+  return new Date(ms).toLocaleString('ko-KR', {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  })
 }
 
 const pendingConsentPrompt = ref<{
@@ -94,7 +228,8 @@ async function handleRunSync() {
     ) {
       pendingConsentPrompt.value = {
         kind: err.code === 'PRIVATE_NETWORK_CONFIRM_REQUIRED' ? 'private' : 'tls',
-        url: settingsStore.settings.syncEndpoint.trim(),
+        // Consent is granted for the sync WebDAV server's host.
+        url: syncAccount.value?.url ?? '',
         origin: err.origin,
         fingerprint: err.certFingerprint,
         certChanged: err.certChanged
@@ -104,27 +239,138 @@ async function handleRunSync() {
   }
 }
 
+// ---- Books read on other devices: download into this library ----------------------------------
+
+const downloadingKey = ref('')
+const remoteDownloadMsg = ref('')
+const remoteDownloadError = ref('')
+/** syncKeys ticked in the "read on other devices" list. */
+const selectedKeys = ref<string[]>([])
+const downloadProgress = ref<{ done: number; total: number } | null>(null)
+
+const downloadableBooks = computed(() => bookStore.remoteOnlyBooks.filter((item) => item.fileOnServer))
+const allSelected = computed(
+  () =>
+    downloadableBooks.value.length > 0 &&
+    downloadableBooks.value.every((item) => selectedKeys.value.includes(item.info.syncKey))
+)
+
+// Drop ticks for books that left the list (downloaded, or gone after a sync).
+watch(
+  () => bookStore.remoteOnlyBooks,
+  (list) => {
+    const available = new Set(list.filter((i) => i.fileOnServer).map((i) => i.info.syncKey))
+    selectedKeys.value = selectedKeys.value.filter((key) => available.has(key))
+  }
+)
+
+function toggleSelectAll() {
+  selectedKeys.value = allSelected.value ? [] : downloadableBooks.value.map((item) => item.info.syncKey)
+}
+
+function describeDownloadError(err: unknown): string {
+  if (
+    err instanceof RemoteFetchConsentError &&
+    (err.code === 'PRIVATE_NETWORK_CONFIRM_REQUIRED' || err.code === 'SELF_SIGNED_TLS_CONFIRM_REQUIRED')
+  ) {
+    return '서버 연결 승인이 필요합니다. 위의 "지금 동기화"를 눌러 승인한 뒤 다시 받아 주세요.'
+  }
+  return err instanceof Error ? err.message : '책을 받지 못했습니다.'
+}
+
+/** Downloads the given books one after another; a failure does not stop the rest. */
+async function downloadBooks(keys: string[]) {
+  if (downloadProgress.value || keys.length === 0) return
+  remoteDownloadMsg.value = ''
+  remoteDownloadError.value = ''
+  const titles = new Map(bookStore.remoteOnlyBooks.map((i) => [i.info.syncKey, i.info.title]))
+  const added: string[] = []
+  const failed: string[] = []
+  downloadProgress.value = { done: 0, total: keys.length }
+  try {
+    for (const key of keys) {
+      downloadingKey.value = key
+      try {
+        const book = await bookStore.downloadSyncedBook(key)
+        const loc = bookStore.positions[book.id]
+        added.push(loc ? `${titles.get(key)} (${loc.percentage}%부터)` : `${titles.get(key)}`)
+      } catch (err: unknown) {
+        failed.push(`${titles.get(key) ?? key}: ${describeDownloadError(err)}`)
+      }
+      downloadProgress.value = { done: downloadProgress.value.done + 1, total: keys.length }
+    }
+  } finally {
+    downloadingKey.value = ''
+    downloadProgress.value = null
+  }
+  if (added.length) {
+    remoteDownloadMsg.value =
+      added.length === 1
+        ? `'${added[0]}'을(를) 서재에 추가했습니다. 이어 읽을 수 있습니다.`
+        : `${added.length}권을 서재에 추가했습니다: ${added.join(', ')}`
+  }
+  if (failed.length) remoteDownloadError.value = `받지 못한 책 ${failed.length}권 — ${failed.join(' / ')}`
+}
+
+function handleDownloadSelected() {
+  // Keep the list order, not the order the boxes were ticked in.
+  const order = downloadableBooks.value.map((i) => i.info.syncKey)
+  void downloadBooks(order.filter((key) => selectedKeys.value.includes(key)))
+}
+
+// Snapshot messages are shown next to the snapshot section, not at the top of the screen.
+const snapshotMsg = ref('')
+const snapshotError = ref('')
+const isImporting = ref(false)
+
 async function handleExportJson() {
-  syncSnapshotJson.value = await bookStore.exportSyncSnapshot()
+  snapshotMsg.value = ''
+  snapshotError.value = ''
+  try {
+    syncSnapshotJson.value = await bookStore.exportSyncSnapshot()
+  } catch (err: unknown) {
+    snapshotError.value = err instanceof Error ? err.message : '스냅샷을 만들지 못했습니다.'
+    return
+  }
+  let clipboardOk = false
   try {
     await navigator.clipboard.writeText(syncSnapshotJson.value)
+    clipboardOk = true
     copied.value = true
     setTimeout(() => {
       copied.value = false
     }, 2000)
   } catch {
-    // Ignore clipboard permission issue
+    // Clipboard permission denied: the text stays in the box to copy by hand.
   }
-  feedbackMsg.value = '현재 기기의 독서 위치·책갈피 동기화 스냅샷을 생성했습니다.'
+  snapshotMsg.value = clipboardOk
+    ? '스냅샷을 만들어 클립보드에 복사했습니다. 다른 기기의 이 칸에 붙여넣고 "가져와서 병합"을 누르세요.'
+    : '스냅샷을 만들었습니다. 아래 텍스트를 직접 복사해 다른 기기에 붙여넣으세요.'
 }
 
 async function handleImportJson() {
-  if (!syncSnapshotJson.value.trim()) return
+  snapshotMsg.value = ''
+  snapshotError.value = ''
+  if (!syncSnapshotJson.value.trim()) {
+    snapshotError.value = '가져올 스냅샷이 없습니다. 다른 기기에서 "내보내기"한 텍스트를 위 칸에 붙여넣어 주세요.'
+    return
+  }
+  isImporting.value = true
   try {
-    const count = await bookStore.importSyncSnapshot(syncSnapshotJson.value)
-    feedbackMsg.value = `동기화 데이터를 성공적으로 병합했습니다 (${count}권의 마지막 읽은 페이지 갱신).`
-  } catch (err: any) {
-    feedbackMsg.value = err?.message || '동기화 JSON 파싱에 실패했습니다.'
+    const res = await bookStore.importSyncSnapshot(syncSnapshotJson.value)
+    const parts = [`읽은 위치 ${res.updatedCount}권 갱신`]
+    if (res.bookmarkCount > 0) parts.push(`책갈피 ${res.bookmarkCount}개 추가`)
+    if (res.missingBooks > 0) parts.push(`이 기기 서재에 없는 책 ${res.missingBooks}권은 건너뜀`)
+    snapshotMsg.value =
+      res.updatedCount === 0 && res.bookmarkCount === 0
+        ? `병합했지만 바뀐 내용이 없습니다 (이 기기의 기록이 같거나 더 최신입니다${
+            res.missingBooks > 0 ? ` · 서재에 없는 책 ${res.missingBooks}권` : ''
+          }).`
+        : `병합했습니다: ${parts.join(' · ')}.`
+  } catch (err: unknown) {
+    snapshotError.value = err instanceof Error ? err.message : '스냅샷을 가져오지 못했습니다.'
+  } finally {
+    isImporting.value = false
   }
 }
 </script>
@@ -166,7 +412,7 @@ async function handleImportJson() {
         </div>
 
         <h2 class="text-base font-extrabold tracking-tight truncate">
-          마지막 읽은 페이지 및 책갈피 동기화
+          동기화
         </h2>
       </div>
     </header>
@@ -181,7 +427,7 @@ async function handleImportJson() {
       }"
     >
       <div class="w-full max-w-2xl mx-auto space-y-4 text-sm">
-        <!-- Remote Sync Server Section -->
+        <!-- WebDAV Sync Section -->
         <section
           class="rounded-2xl border p-4 sm:p-5 space-y-4 shadow-xs"
           :style="{
@@ -190,48 +436,262 @@ async function handleImportJson() {
           }"
         >
           <div>
-            <label class="block text-xs font-semibold mb-1.5 opacity-80">
-              원격 동기화 서버 엔드포인트 (선택 사항)
-            </label>
-            <div class="flex flex-col sm:flex-row gap-2">
-              <input
-                v-model="settingsStore.settings.syncEndpoint"
-                type="url"
-                placeholder="https://api.example.com/easyviewer/sync (비워두면 로컬 허브 사용)"
-                class="flex-1 px-3 py-2.5 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                :style="{ borderColor: 'var(--ev-border)' }"
-              />
+            <h3 class="flex items-center gap-1.5 text-xs font-semibold">
+              <HardDrive class="w-3.5 h-3.5 text-indigo-500" />
+              <span>동기화용 WebDAV 서버</span>
+            </h3>
+            <p class="mt-1 text-[11px] opacity-60 leading-relaxed">
+              NAS·Nextcloud 같은 내 WebDAV 저장소를 거쳐 여러 기기의 읽던 위치와 책갈피를 맞춥니다.
+              책 다운로드용 WebDAV 연결과는 따로 관리하며, 동기화 서버는 하나만 등록합니다.
+            </p>
+          </div>
+
+          <!-- Registered account -->
+          <div
+            v-if="!showForm && syncAccount"
+            data-testid="sync-webdav-summary"
+            class="p-3 rounded-xl border text-xs space-y-1.5"
+            :style="{ borderColor: 'var(--ev-border)' }"
+          >
+            <dl class="grid grid-cols-[4.5rem_1fr] gap-x-2 gap-y-1">
+              <dt class="opacity-60">서버</dt>
+              <dd class="font-medium break-all select-text" data-testid="sync-webdav-summary-url">{{ syncAccount.url }}</dd>
+              <dt class="opacity-60">아이디</dt>
+              <dd class="break-all">{{ syncAccount.username || '(없음)' }}</dd>
+              <dt class="opacity-60">폴더</dt>
+              <dd class="break-all">{{ syncAccount.folder }}</dd>
+              <dt class="opacity-60">비밀번호</dt>
+              <dd>
+                <template v-if="!syncAccount.username">사용 안 함</template>
+                <span v-else-if="passwordMissing" class="text-amber-600 font-medium">없음</span>
+                <template v-else-if="syncAccount.rememberPassword">
+                  저장됨 ({{ hasSecureCredentialStore ? 'OS 키체인' : '브라우저 저장소' }})
+                </template>
+                <template v-else>앱 실행 중에만 기억</template>
+              </dd>
+            </dl>
+            <p
+              v-if="passwordMissing"
+              data-testid="sync-webdav-password-hint"
+              class="text-[11px] text-amber-600 leading-relaxed"
+            >
+              비밀번호가 없어 동기화할 수 없습니다. "수정"을 눌러 비밀번호를 다시 입력해 주세요.
+            </p>
+            <p
+              v-else-if="syncAccount.username && !syncAccount.rememberPassword"
+              class="text-[11px] text-amber-600 leading-relaxed"
+            >
+              비밀번호를 기억하지 않으므로 앱을 다시 시작하면 자동 동기화가 멈춥니다.
+            </p>
+            <div class="flex flex-wrap justify-end gap-1.5 pt-1">
               <button
                 type="button"
-                data-testid="run-sync-btn"
-                :disabled="bookStore.isSyncing"
-                class="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shrink-0 transition-colors"
-                @click="handleRunSync"
+                data-testid="sync-webdav-edit"
+                class="flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-colors"
+                :style="{ borderColor: 'var(--ev-border)' }"
+                @click="startEditing"
               >
-                <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': bookStore.isSyncing }" />
-                <span>지금 동기화</span>
+                <Pencil class="w-3.5 h-3.5" />
+                <span>수정</span>
+              </button>
+              <button
+                type="button"
+                data-testid="sync-webdav-disconnect"
+                class="flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors"
+                :class="confirmDisconnect ? 'border-rose-500 bg-rose-500 text-white' : 'hover:border-rose-500'"
+                :style="confirmDisconnect ? undefined : { borderColor: 'var(--ev-border)' }"
+                @click="handleDisconnect"
+              >
+                <Unlink class="w-3.5 h-3.5" />
+                <span>{{ confirmDisconnect ? '한 번 더 누르면 해제' : '연결 해제' }}</span>
               </button>
             </div>
           </div>
 
-          <div>
-            <label class="block text-xs font-semibold mb-1.5 opacity-80" for="sync-token-input">
-              동기화 서버 액세스 토큰 (선택 사항)
+          <!-- Register / edit form -->
+          <form
+            v-if="showForm"
+            data-testid="sync-webdav-form"
+            class="space-y-3"
+            autocomplete="off"
+            @submit.prevent="handleSaveAccount"
+          >
+            <div>
+              <label class="block text-xs font-semibold mb-1.5 opacity-80" for="sync-webdav-url">서버 주소</label>
+              <input
+                id="sync-webdav-url"
+                v-model="form.url"
+                data-testid="sync-webdav-url"
+                type="url"
+                inputmode="url"
+                autocapitalize="off"
+                spellcheck="false"
+                placeholder="https://nas.example.com/webdav"
+                class="w-full px-3 py-2.5 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500 select-text"
+                :style="{ borderColor: 'var(--ev-border)' }"
+              />
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold mb-1.5 opacity-80" for="sync-webdav-username">아이디</label>
+                <input
+                  id="sync-webdav-username"
+                  v-model="form.username"
+                  data-testid="sync-webdav-username"
+                  type="text"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  autocomplete="off"
+                  placeholder="인증이 없으면 비워 두기"
+                  class="w-full px-3 py-2.5 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500 select-text"
+                  :style="{ borderColor: 'var(--ev-border)' }"
+                />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold mb-1.5 opacity-80" for="sync-webdav-password">비밀번호</label>
+                <div class="relative">
+                  <input
+                    id="sync-webdav-password"
+                    v-model="form.password"
+                    data-testid="sync-webdav-password"
+                    :type="showPassword ? 'text' : 'password'"
+                    autocomplete="new-password"
+                    :placeholder="syncAccount && hasStoredPassword ? '바꾸지 않으려면 비워 두기' : ''"
+                    class="w-full pl-3 pr-9 py-2.5 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500 select-text"
+                    :style="{ borderColor: 'var(--ev-border)' }"
+                  />
+                  <button
+                    type="button"
+                    class="absolute inset-y-0 right-0 px-2.5 flex items-center opacity-60 hover:opacity-100"
+                    :aria-label="showPassword ? '비밀번호 숨기기' : '비밀번호 보기'"
+                    @click="showPassword = !showPassword"
+                  >
+                    <EyeOff v-if="showPassword" class="w-3.5 h-3.5" />
+                    <Eye v-else class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold mb-1.5 opacity-80" for="sync-webdav-folder">동기화 폴더</label>
+              <input
+                id="sync-webdav-folder"
+                v-model="form.folder"
+                data-testid="sync-webdav-folder"
+                type="text"
+                autocapitalize="off"
+                spellcheck="false"
+                :placeholder="DEFAULT_WEBDAV_SYNC_FOLDER"
+                class="w-full px-3 py-2.5 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500 select-text"
+                :style="{ borderColor: 'var(--ev-border)' }"
+              />
+              <p class="mt-1.5 text-[11px] opacity-60 leading-relaxed">
+                모든 기기에서 같은 서버·폴더를 지정하세요. 기기마다
+                <code>{{ form.folder || DEFAULT_WEBDAV_SYNC_FOLDER }}/sync-v2/devices/&lt;기기ID&gt;.json</code>
+                파일 하나에 읽기 위치(목차 위치 포함)·책갈피·읽는 책 정보를 저장하고, 다른 기기의 파일을 읽어
+                최신 위치를 합칩니다. 책은 파일 내용(SHA-256)으로 맞추므로 파일 이름이 달라도 됩니다.
+              </p>
+              <p class="mt-1 text-[11px] opacity-60 leading-relaxed">
+                Synology 같은 NAS는 서버 최상위에 폴더를 만들 수 없으니 이미 있는 공유 폴더 안을 지정하세요
+                (예: <code>/home/easyviewer</code>, <code>/&lt;공유폴더&gt;/easyviewer</code>).
+              </p>
+            </div>
+            <div class="space-y-1.5 text-xs">
+              <label class="flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  v-model="form.rememberPassword"
+                  data-testid="sync-webdav-remember"
+                  type="checkbox"
+                  class="w-4 h-4 accent-indigo-600"
+                />
+                <span>
+                  비밀번호 기억
+                  <span class="opacity-65">
+                    ({{ hasSecureCredentialStore ? 'OS 키체인에 안전하게 저장' : '브라우저 저장소에 저장' }} · 자동 동기화에 필요)
+                  </span>
+                </span>
+              </label>
+              <label
+                v-if="form.rememberPassword && !hasSecureCredentialStore"
+                class="flex items-start gap-2 p-2 rounded-lg bg-amber-500/10 border border-amber-500/25 cursor-pointer select-none text-[11px]"
+              >
+                <input
+                  v-model="form.webStorageConsent"
+                  data-testid="sync-webdav-consent"
+                  type="checkbox"
+                  class="mt-0.5 rounded border-gray-400"
+                />
+                <span>
+                  웹 브라우저에서는 OS 키체인을 쓸 수 없어 비밀번호가 브라우저 로컬 저장소(IndexedDB)에 보관됩니다.
+                  개인 기기에서만 사용함을 확인하고 동의합니다.
+                </span>
+              </label>
+            </div>
+            <div
+              v-if="formError"
+              data-testid="sync-webdav-form-error"
+              class="p-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 text-xs font-medium"
+            >
+              {{ formError }}
+            </div>
+            <div class="flex justify-end gap-1.5">
+              <button
+                v-if="syncAccount"
+                type="button"
+                data-testid="sync-webdav-cancel"
+                class="px-4 py-2.5 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-colors"
+                :style="{ borderColor: 'var(--ev-border)' }"
+                @click="cancelEditing"
+              >
+                취소
+              </button>
+              <button
+                type="submit"
+                data-testid="sync-webdav-save"
+                :disabled="isSaving || bookStore.isSyncing"
+                class="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-xs font-semibold transition-colors"
+              >
+                <Check class="w-3.5 h-3.5" />
+                <span>{{ syncAccount ? '저장하고 동기화' : '등록하고 동기화' }}</span>
+              </button>
+            </div>
+          </form>
+
+          <div
+            v-if="syncAccount && !showForm"
+            class="flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+          >
+            <label class="flex items-center gap-2 text-xs font-medium cursor-pointer">
+              <input
+                v-model="settingsStore.settings.autoSync"
+                type="checkbox"
+                data-testid="sync-auto-toggle"
+                class="w-4 h-4 accent-indigo-600"
+              />
+              <span>자동 동기화 (앱 시작·읽기 위치 변경 30초 후·앱 전환 시)</span>
             </label>
-            <input
-              id="sync-token-input"
-              v-model="syncToken"
-              type="password"
-              autocomplete="off"
-              placeholder="서버가 요구하면 입력 (Authorization: Bearer 헤더로 전송)"
-              class="w-full px-3 py-2.5 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              :style="{ borderColor: 'var(--ev-border)' }"
-              @change="saveSyncToken"
-            />
-            <p class="mt-1.5 text-[11px] opacity-60 leading-relaxed">
-              토큰은 앱에서는 OS 자격 증명 저장소에, 웹에서는 현재 세션에만 보관되며 동기화 데이터에는 포함되지 않습니다. 인터넷의 서버에는 HTTPS 주소로만 동기화합니다.
-            </p>
+            <button
+              type="button"
+              data-testid="run-sync-btn"
+              :disabled="bookStore.isSyncing"
+              class="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-xs font-semibold shrink-0 transition-colors"
+              @click="handleRunSync"
+            >
+              <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': bookStore.isSyncing }" />
+              <span>지금 동기화</span>
+            </button>
           </div>
+          <p v-if="bookStore.lastSyncTime" class="text-[11px] opacity-60">
+            마지막 동기화: {{ formatTime(bookStore.lastSyncTime) }}
+          </p>
+          <p
+            v-if="bookStore.lastSyncError"
+            data-testid="sync-auto-error"
+            class="text-[11px] text-rose-500 leading-relaxed"
+          >
+            자동 동기화 실패: {{ bookStore.lastSyncError }}
+          </p>
+
 
           <div
             v-if="pendingConsentPrompt"
@@ -280,18 +740,170 @@ async function handleImportJson() {
           </div>
         </section>
 
-        <!-- Cross-device JSON Snapshot Export / Import -->
+        <!-- WebDAV: devices & books read elsewhere -->
         <section
-          class="rounded-2xl border p-4 sm:p-5 space-y-3 shadow-xs"
+          v-if="bookStore.syncDevices.length > 0 || bookStore.remoteOnlyBooks.length > 0"
+          data-testid="sync-webdav-overview"
+          class="rounded-2xl border p-4 sm:p-5 space-y-4 shadow-xs"
           :style="{
             backgroundColor: 'var(--ev-surface)',
             borderColor: 'var(--ev-border)'
           }"
         >
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <label class="text-xs font-semibold opacity-80">
-              기기 간 동기화 스냅샷 (JSON 내보내기 / 가져오기)
-            </label>
+          <div v-if="bookStore.syncDevices.length > 0">
+            <h3 class="text-xs font-semibold opacity-80 mb-2">동기화된 기기</h3>
+            <ul class="space-y-1.5">
+              <li
+                v-for="device in bookStore.syncDevices"
+                :key="device.deviceId"
+                class="flex items-center justify-between gap-2 text-xs"
+              >
+                <span class="flex items-center gap-1.5 min-w-0">
+                  <Smartphone class="w-3.5 h-3.5 shrink-0 opacity-70" />
+                  <span class="truncate">{{ device.deviceLabel }}</span>
+                  <span v-if="device.isThisDevice" class="text-[10px] px-1.5 py-0.5 rounded-md bg-indigo-500/15 text-indigo-500 font-semibold shrink-0">이 기기</span>
+                </span>
+                <span class="opacity-60 shrink-0">{{ formatTime(device.updatedAt) }}</span>
+              </li>
+            </ul>
+          </div>
+
+          <div v-if="bookStore.remoteOnlyBooks.length > 0">
+            <h3 class="text-xs font-semibold opacity-80 mb-1">다른 기기에서 읽는 중 (이 기기에 없는 책)</h3>
+            <p class="text-[11px] opacity-60 mb-2 leading-relaxed">
+              받을 책을 골라 "선택한 책 받기"를 누르면 서재에 추가되고, 다른 기기에서 읽던 위치부터 바로
+              이어 읽습니다.
+            </p>
+            <div
+              v-if="downloadableBooks.length > 0"
+              class="flex flex-wrap items-center justify-between gap-2 mb-2"
+            >
+              <label class="flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  data-testid="remote-book-select-all"
+                  class="w-4 h-4 accent-indigo-600"
+                  :checked="allSelected"
+                  :disabled="downloadProgress !== null"
+                  @change="toggleSelectAll"
+                />
+                <span>전체 선택 ({{ downloadableBooks.length }}권)</span>
+              </label>
+              <button
+                type="button"
+                data-testid="remote-book-download-selected"
+                :disabled="selectedKeys.length === 0 || downloadProgress !== null"
+                class="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
+                @click="handleDownloadSelected"
+              >
+                <RefreshCw v-if="downloadProgress" class="w-3.5 h-3.5 animate-spin" />
+                <Download v-else class="w-3.5 h-3.5" />
+                <span>
+                  {{
+                    downloadProgress
+                      ? `받는 중 ${downloadProgress.done + 1}/${downloadProgress.total}`
+                      : `선택한 ${selectedKeys.length}권 받기`
+                  }}
+                </span>
+              </button>
+            </div>
+            <ul class="space-y-2" data-testid="sync-remote-only-list">
+              <li
+                v-for="item in bookStore.remoteOnlyBooks"
+                :key="item.info.syncKey"
+                class="p-2.5 rounded-xl border text-xs"
+                :style="{ borderColor: 'var(--ev-border)' }"
+              >
+                <label
+                  class="flex items-start gap-2"
+                  :class="item.fileOnServer ? 'cursor-pointer' : ''"
+                >
+                <input
+                  v-if="item.fileOnServer"
+                  v-model="selectedKeys"
+                  type="checkbox"
+                  data-testid="remote-book-select"
+                  :value="item.info.syncKey"
+                  :disabled="downloadProgress !== null"
+                  class="w-4 h-4 shrink-0 mt-0.5 accent-indigo-600"
+                />
+                <BookOpen v-else class="w-4 h-4 shrink-0 mt-0.5 opacity-70" />
+                <div class="min-w-0 flex-1">
+                  <div class="font-semibold truncate">{{ item.info.title }}</div>
+                  <div class="opacity-60 truncate">
+                    {{ item.info.fileName || item.info.author }} · {{ item.info.format.toUpperCase() }}
+                  </div>
+                  <div v-if="item.location" class="mt-0.5 opacity-80 truncate">
+                    {{ item.location.percentage }}%
+                    <template v-if="item.location.chapterTitle"> · {{ item.location.chapterTitle }}</template>
+                    · {{ item.deviceLabel || '다른 기기' }} {{ formatTime(item.location.updatedAt) }}
+                  </div>
+                  <div v-if="item.bookmarkCount > 0" class="opacity-60">책갈피 {{ item.bookmarkCount }}개</div>
+                  <div
+                    v-if="!item.fileOnServer"
+                    data-testid="remote-book-no-file"
+                    class="mt-1 text-[11px] opacity-60 leading-relaxed"
+                  >
+                    {{
+                      item.info.fileSize > MAX_BOOK_UPLOAD_BYTES
+                        ? '파일이 64MB보다 커서 서버에 올리지 않습니다. 같은 파일을 직접 추가해 주세요.'
+                        : '아직 서버에 파일이 없습니다. 이 책을 읽은 기기에서 동기화하면 올라옵니다.'
+                    }}
+                  </div>
+                </div>
+                <RefreshCw
+                  v-if="downloadingKey === item.info.syncKey"
+                  class="w-3.5 h-3.5 shrink-0 mt-0.5 animate-spin text-indigo-500"
+                  aria-label="받는 중"
+                />
+                </label>
+              </li>
+            </ul>
+            <div
+              v-if="remoteDownloadError"
+              data-testid="remote-book-error"
+              role="alert"
+              class="mt-2 p-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-xs font-medium"
+            >
+              {{ remoteDownloadError }}
+            </div>
+            <div
+              v-if="remoteDownloadMsg"
+              data-testid="remote-book-feedback"
+              role="status"
+              class="mt-2 p-3 rounded-xl border border-indigo-500/30 bg-indigo-500/10 text-xs font-medium"
+            >
+              {{ remoteDownloadMsg }}
+            </div>
+          </div>
+          <div
+            v-else-if="remoteDownloadMsg"
+            data-testid="remote-book-feedback"
+            role="status"
+            class="p-3 rounded-xl border border-indigo-500/30 bg-indigo-500/10 text-xs font-medium"
+          >
+            {{ remoteDownloadMsg }}
+          </div>
+        </section>
+
+        <!-- Manual backup: JSON snapshot export / import (only needed without a WebDAV server) -->
+        <details
+          data-testid="snapshot-panel"
+          class="group rounded-2xl border p-4 sm:p-5 shadow-xs"
+          :style="{
+            backgroundColor: 'var(--ev-surface)',
+            borderColor: 'var(--ev-border)'
+          }"
+        >
+          <summary class="cursor-pointer select-none text-xs font-semibold opacity-80 list-none [&::-webkit-details-marker]:hidden flex items-center gap-1.5">
+            <ChevronRight class="w-3.5 h-3.5 transition-transform group-open:rotate-90" />
+            <span>수동 백업 (JSON 내보내기 / 가져오기)</span>
+          </summary>
+          <div class="mt-3 space-y-3">
+          <p class="text-[11px] opacity-60 leading-relaxed">
+            WebDAV 동기화를 쓰면 필요 없습니다. 서버 없이 두 기기 사이에 읽은 위치를 직접 옮기거나 백업할 때만 쓰세요.
+          </p>
+          <div class="flex flex-wrap items-center justify-end gap-2">
             <div class="flex items-center gap-1.5">
               <button
                 type="button"
@@ -300,28 +912,48 @@ async function handleImportJson() {
                 @click="handleExportJson"
               >
                 <Check v-if="copied" class="w-3.5 h-3.5 text-emerald-500" />
-                <Copy v-else class="w-3.5 h-3.5" />
+                <Upload v-else class="w-3.5 h-3.5" />
                 <span>{{ copied ? '복사됨' : '내보내기' }}</span>
               </button>
               <button
                 type="button"
-                class="flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-colors"
+                data-testid="snapshot-import-btn"
+                :disabled="isImporting"
+                class="flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-semibold hover:border-indigo-500 disabled:opacity-60 transition-colors"
                 :style="{ borderColor: 'var(--ev-border)' }"
                 @click="handleImportJson"
               >
-                <Upload class="w-3.5 h-3.5" />
+                <Download class="w-3.5 h-3.5" />
                 <span>가져와서 병합</span>
               </button>
             </div>
           </div>
           <textarea
             v-model="syncSnapshotJson"
+            data-testid="snapshot-json"
             rows="6"
-            placeholder="내보내기 버튼을 누르면 현재 모든 책의 마지막 읽은 위치(CFI/오프셋)와 책갈피가 JSON으로 출력됩니다. 다른 기기에서 붙여넣고 '가져와서 병합'을 누르면 타임스탬프 기준으로 최신 위치가 반영됩니다."
+            placeholder="내보내기를 누르면 이 기기의 읽은 위치(목차 위치 포함)와 책갈피가 JSON으로 나옵니다. 다른 기기의 이 칸에 붙여넣고 '가져와서 병합'을 누르면 더 최신 위치만 반영됩니다. 책은 파일 내용으로 맞추므로 파일 이름이 달라도 됩니다."
             class="w-full p-3 rounded-xl border text-xs font-mono bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500 select-text"
             :style="{ borderColor: 'var(--ev-border)' }"
           />
-        </section>
+          <div
+            v-if="snapshotError"
+            data-testid="snapshot-error"
+            role="alert"
+            class="p-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-xs font-medium"
+          >
+            {{ snapshotError }}
+          </div>
+          <div
+            v-if="snapshotMsg"
+            data-testid="snapshot-feedback"
+            role="status"
+            class="p-3 rounded-xl border border-indigo-500/30 bg-indigo-500/10 text-xs font-medium"
+          >
+            {{ snapshotMsg }}
+          </div>
+          </div>
+        </details>
       </div>
     </main>
   </div>

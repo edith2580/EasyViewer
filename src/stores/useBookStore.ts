@@ -1,16 +1,54 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import type { BookFormat, BookMeta, BookmarkItem, ReadingLocation, SyncPayload } from '@/types'
-import { isDesktopApp, platformCredential, platformPath, platformStorage } from '@/services/platform'
+import type {
+  BookFormat,
+  BookMeta,
+  BookmarkItem,
+  DeviceSyncDocument,
+  ReadingLocation,
+  RemoteBookState,
+  SyncDeviceSummary,
+  SyncPayload
+} from '@/types'
+import {
+  getAppRuntimeInfo,
+  isDesktopApp,
+  platformPath,
+  platformStorage,
+  type RuntimeOs
+} from '@/services/platform'
+import {
+  applyMergedState,
+  bookSyncKey,
+  buildDeviceDocument,
+  clearWebDavSyncCache,
+  downloadBookFile,
+  markServerFiles,
+  remoteBookSha256,
+  mergeDeviceDocuments,
+  sanitizeDeviceDocument,
+  DEFAULT_WEBDAV_SYNC_FOLDER,
+  getCachedRemoteState,
+  loadWebDavSyncCache,
+  reconcileWithCurrent,
+  synchronizeWithWebDav,
+  type BookmarkTombstones
+} from '@/services/sync/webdavSync'
+import {
+  getSyncWebDavPassword,
+  normalizeSyncFolder,
+  normalizeSyncServerUrl,
+  removeSyncWebDavPassword,
+  setSyncWebDavPassword,
+  type SyncWebDavAccountInput
+} from '@/services/sync/syncAccount'
 import { extractEpubMetadata } from '@/engines/epub/epubEngine'
 import { createSampleEpubBook, createSampleTxtBook } from '@/services/sampleBooks'
 import { downloadRemoteBook, type DownloadProgress } from '@/services/network/downloadService'
 import {
   getOrCreateDeviceId,
   sanitizeBookmarks,
-  sanitizeReadingPositions,
-  synchronizeReadingData,
-  SYNC_TOKEN_CREDENTIAL_ID
+  sanitizeReadingPositions
 } from '@/services/sync/syncService'
 import { useSettingsStore } from './useSettingsStore'
 
@@ -19,6 +57,18 @@ const POSITIONS_KEY = 'reading_positions_v1'
 const BOOKMARKS_KEY = 'bookmarks_v1'
 const SAMPLES_SEEDED_KEY = 'samples_seeded_v1'
 const DELETE_FILE_ON_REMOVE_KEY = 'delete_file_on_remove_v1'
+const BOOKMARK_TOMBSTONES_KEY = 'bookmark_tombstones_v1'
+/** Reading-position changes are batched: auto-sync runs this long after the last change. */
+export const AUTO_SYNC_DELAY_MS = 30_000
+
+const DEVICE_LABELS: Record<RuntimeOs, string> = {
+  windows: 'Windows',
+  macos: 'macOS',
+  linux: 'Linux',
+  android: 'Android',
+  ios: 'iOS',
+  web: '웹 브라우저'
+}
 
 /**
  * Generates a deterministic fingerprint ID from file name and byte size / head bytes
@@ -63,6 +113,13 @@ export const useBookStore = defineStore('books', () => {
   const isSyncing = ref(false)
   const lastSyncTime = ref<number | null>(null)
   const syncStatusMessage = ref<string>('')
+  /** Last automatic sync failure (manual syncs throw instead). */
+  const lastSyncError = ref<string>('')
+  /** bookId → bookmark locator → deletion time; shared with other devices so deletions stick. */
+  const bookmarkTombstones = ref<BookmarkTombstones>({})
+  /** Books other devices are reading that are not in this library (WebDAV sync). */
+  const remoteOnlyBooks = ref<RemoteBookState[]>([])
+  const syncDevices = ref<SyncDeviceSummary[]>([])
   /**
    * Desktop app: also delete the book's file from the storage folder when it is removed from
    * the library. Off by default (the folder is user-visible and may hold the user's own files).
@@ -80,6 +137,7 @@ export const useBookStore = defineStore('books', () => {
     positions.value = await platformStorage.getItem<Record<string, ReadingLocation>>(POSITIONS_KEY, {})
     deleteFileOnRemove.value = await platformStorage.getItem<boolean>(DELETE_FILE_ON_REMOVE_KEY, false)
     bookmarks.value = await platformStorage.getItem<Record<string, BookmarkItem[]>>(BOOKMARKS_KEY, {})
+    bookmarkTombstones.value = await platformStorage.getItem<BookmarkTombstones>(BOOKMARK_TOMBSTONES_KEY, {})
 
     await prepareBookFiles()
 
@@ -97,12 +155,66 @@ export const useBookStore = defineStore('books', () => {
     }
 
     isInitialized.value = true
+    await refreshRemoteOnlyFromCache()
   }
 
   async function persistAll() {
     await platformStorage.setItem(BOOKS_META_KEY, books.value)
     await platformStorage.setItem(POSITIONS_KEY, positions.value)
     await platformStorage.setItem(BOOKMARKS_KEY, bookmarks.value)
+    await platformStorage.setItem(BOOKMARK_TOMBSTONES_KEY, bookmarkTombstones.value)
+  }
+
+  /** Rebuilds the "read on other devices" list from the last WebDAV sync (no network). */
+  async function refreshRemoteOnlyFromCache() {
+    try {
+      const cache = await loadWebDavSyncCache()
+      const merged = await getCachedRemoteState()
+      syncDevices.value = cache?.devices ?? []
+      remoteOnlyBooks.value = merged
+        ? markServerFiles(
+            applyMergedState(
+              {
+                books: books.value,
+                positions: positions.value,
+                bookmarks: bookmarks.value,
+                tombstones: bookmarkTombstones.value
+              },
+              merged
+            ).remoteOnly,
+            cache?.bookFiles ?? []
+          )
+        : []
+    } catch {
+      remoteOnlyBooks.value = []
+    }
+  }
+
+  /**
+   * A newly imported book that another device is already reading starts at that device's
+   * position (and gets its bookmarks), using the last WebDAV sync's data.
+   */
+  async function adoptCachedRemoteState(book: BookMeta) {
+    try {
+      const merged = await getCachedRemoteState()
+      if (!merged) return
+      const key = bookSyncKey(book)
+      const remoteLoc = merged.positions[key]
+      const localLoc = positions.value[book.id]
+      if (remoteLoc && (!localLoc || remoteLoc.updatedAt > localLoc.updatedAt)) {
+        positions.value[book.id] = { ...remoteLoc, bookId: book.id }
+        book.lastLocation = positions.value[book.id]
+      }
+      const remoteMarks = merged.bookmarks[key]
+      if (remoteMarks?.length && !(bookmarks.value[book.id]?.length)) {
+        bookmarks.value[book.id] = remoteMarks.map((b) => ({ ...b, bookId: book.id }))
+      }
+      if (merged.tombstones[key]) {
+        bookmarkTombstones.value[book.id] = { ...merged.tombstones[key] }
+      }
+    } catch {
+      // Cache unreadable: the next sync brings the data anyway.
+    }
   }
 
   /**
@@ -221,7 +333,11 @@ export const useBookStore = defineStore('books', () => {
       books.value.unshift(meta)
     }
 
+    if (remoteOnlyBooks.value.length) {
+      await adoptCachedRemoteState(meta)
+    }
     await persistAll()
+    if (remoteOnlyBooks.value.length) await refreshRemoteOnlyFromCache()
     return meta
   }
 
@@ -265,6 +381,7 @@ export const useBookStore = defineStore('books', () => {
     books.value = books.value.filter((b) => b.id !== bookId)
     if (deleteFile) await platformStorage.removeBookBinary(bookId, storedPath)
     await persistAll()
+    await refreshRemoteOnlyFromCache()
     return deleteFile
   }
 
@@ -286,15 +403,20 @@ export const useBookStore = defineStore('books', () => {
       cachedDeviceId = await getOrCreateDeviceId()
     }
     const now = Date.now()
+    const previous = positions.value[bookId]
+    // Re-reporting the same spot (e.g. just opening the book) is not "newer reading": keeping its
+    // timestamp stops it from overriding a position another device moved to in the meantime.
+    const unchanged = previous?.locator === locator
     const location: ReadingLocation = {
       bookId,
       locator,
       percentage: Math.min(100, Math.max(0, Math.round(percentage * 10) / 10)),
       chapterTitle,
-      updatedAt: now,
-      deviceId: cachedDeviceId
+      updatedAt: unchanged ? previous.updatedAt : now,
+      deviceId: unchanged ? previous.deviceId : cachedDeviceId
     }
     positions.value[bookId] = location
+    if (!unchanged) scheduleAutoSync()
 
     const target = books.value.find((b) => b.id === bookId)
     if (target) {
@@ -338,94 +460,400 @@ export const useBookStore = defineStore('books', () => {
     list.unshift(item)
     bookmarks.value[bookId] = list
     await platformStorage.setItem(BOOKMARKS_KEY, bookmarks.value)
+    scheduleAutoSync()
     return item
   }
 
   async function removeBookmark(bookId: string, bookmarkId: string) {
     if (!bookmarks.value[bookId]) return
+    const removed = bookmarks.value[bookId].find((b) => b.id === bookmarkId)
     bookmarks.value[bookId] = bookmarks.value[bookId].filter((b) => b.id !== bookmarkId)
+    if (removed) {
+      // Remembered so other devices drop their copy instead of syncing it back.
+      bookmarkTombstones.value[bookId] = {
+        ...(bookmarkTombstones.value[bookId] || {}),
+        [removed.locator]: Math.max(Date.now(), removed.createdAt)
+      }
+      await platformStorage.setItem(BOOKMARK_TOMBSTONES_KEY, bookmarkTombstones.value)
+    }
     await platformStorage.setItem(BOOKMARKS_KEY, bookmarks.value)
+    scheduleAutoSync()
   }
 
-  async function syncNow(): Promise<{ updatedCount: number; message: string }> {
-    const settingsStore = useSettingsStore()
-    isSyncing.value = true
+  // ---- Sync ----------------------------------------------------------------------------------
+
+  type SyncOutcome = { updatedCount: number; message: string }
+  let inflightSync: Promise<SyncOutcome> | null = null
+  let autoSyncTimer: ReturnType<typeof setTimeout> | null = null
+  let startupSyncDone = false
+  let deviceLabel: string | null = null
+
+  /** Whether auto-sync is on and a sync WebDAV server is set up. */
+  function isAutoSyncActive(): boolean {
+    const s = useSettingsStore().settings
+    return Boolean(s.autoSync && s.syncWebDavUrl)
+  }
+
+  function scheduleAutoSync(delayMs = AUTO_SYNC_DELAY_MS) {
+    if (!isAutoSyncActive()) return
+    if (autoSyncTimer) clearTimeout(autoSyncTimer)
+    autoSyncTimer = setTimeout(() => {
+      autoSyncTimer = null
+      void runAutoSync()
+    }, delayMs)
+  }
+
+  /** Background sync: never throws, failures land in `lastSyncError`. */
+  async function runAutoSync(): Promise<boolean> {
+    if (!isAutoSyncActive()) return false
     try {
-      const syncToken = await platformCredential.getPassword(SYNC_TOKEN_CREDENTIAL_ID)
-      const result = await synchronizeReadingData(
-        settingsStore.settings.syncEndpoint,
-        positions.value,
-        bookmarks.value,
-        settingsStore.settings,
-        syncToken || undefined
-      )
-      positions.value = result.payload.positions
-      bookmarks.value = result.payload.bookmarks
-
-      for (const book of books.value) {
-        if (positions.value[book.id]) {
-          book.lastLocation = positions.value[book.id]
-        }
-      }
-
-      await persistAll()
-      lastSyncTime.value = Date.now()
-      const msg =
-        result.mode === 'remote'
-          ? `원격 서버 동기화 완료 (${result.updatedCount}건 갱신)`
-          : `로컬 허브 동기화 완료 (${result.updatedCount}건 갱신)`
-      syncStatusMessage.value = msg
-      return { updatedCount: result.updatedCount, message: msg }
-    } finally {
-      isSyncing.value = false
+      await syncNow()
+      lastSyncError.value = ''
+      return true
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      lastSyncError.value = msg
+      syncStatusMessage.value = `자동 동기화 실패: ${msg}`
+      return false
     }
   }
 
-  async function exportSyncSnapshot(): Promise<string> {
-    const settingsStore = useSettingsStore()
-    const deviceId = await getOrCreateDeviceId()
-    const payload: SyncPayload = {
-      version: 1,
-      exportedAt: Date.now(),
-      deviceId,
-      positions: positions.value,
-      bookmarks: bookmarks.value,
-      settings: settingsStore.settings
-    }
-    return JSON.stringify(payload, null, 2)
+  /** Runs a pending debounced auto-sync right away (app going to the background). */
+  async function flushAutoSync(): Promise<void> {
+    if (!autoSyncTimer) return
+    clearTimeout(autoSyncTimer)
+    autoSyncTimer = null
+    await runAutoSync()
   }
 
-  async function importSyncSnapshot(jsonText: string): Promise<number> {
-    const parsed = JSON.parse(jsonText) as SyncPayload
-    if (!parsed || typeof parsed !== 'object' || !parsed.positions) {
-      throw new Error('유효하지 않은 동기화 데이터 형식입니다.')
+  /** Once per app launch, when the library first appears. */
+  async function autoSyncOnStartup(): Promise<boolean> {
+    if (startupSyncDone) return false
+    startupSyncDone = true
+    return runAutoSync()
+  }
+
+  async function resolveDeviceLabel(): Promise<string> {
+    if (deviceLabel) return deviceLabel
+    try {
+      deviceLabel = DEVICE_LABELS[(await getAppRuntimeInfo()).os] || '알 수 없는 기기'
+    } catch {
+      deviceLabel = '알 수 없는 기기'
     }
-    let updatedCount = 0
-    for (const [bookId, remoteLoc] of Object.entries(sanitizeReadingPositions(parsed.positions))) {
-      const localLoc = positions.value[bookId]
-      if (!localLoc || remoteLoc.updatedAt >= localLoc.updatedAt) {
-        positions.value[bookId] = remoteLoc
-        updatedCount++
-      }
-    }
-    if (parsed.bookmarks) {
-      for (const [bookId, remoteList] of Object.entries(sanitizeBookmarks(parsed.bookmarks))) {
-        const current = bookmarks.value[bookId] || []
-        const map = new Map(current.map((b) => [b.locator, b]))
-        for (const item of remoteList) {
-          map.set(item.locator, item)
-        }
-        bookmarks.value[bookId] = Array.from(map.values())
-      }
-    }
+    return deviceLabel
+  }
+
+  /** Books imported before hashes were stored get their SHA-256 once (it is their sync key). */
+  async function backfillContentHashes(): Promise<void> {
+    let changed = false
     for (const book of books.value) {
-      if (positions.value[book.id]) {
-        book.lastLocation = positions.value[book.id]
+      if (book.contentSha256) continue
+      try {
+        const buffer = await platformStorage.loadBookBinary(book.id, book.storedPath)
+        const hash = buffer ? await sha256Hex(buffer) : undefined
+        if (hash) {
+          book.contentSha256 = hash
+          changed = true
+        }
+      } catch {
+        // File missing: the book syncs under its local id.
       }
+    }
+    if (changed) await platformStorage.setItem(BOOKS_META_KEY, books.value)
+  }
+
+  /** The registered sync server, folder and credentials; throws a user-facing message if incomplete. */
+  async function resolveSyncTarget() {
+    const settings = useSettingsStore().settings
+    const serverUrl = settings.syncWebDavUrl
+    if (!serverUrl) {
+      throw new Error('동기화용 WebDAV 서버를 먼저 등록해 주세요.')
+    }
+    const username = settings.syncWebDavUsername ?? ''
+    const password = await getSyncWebDavPassword()
+    if (!password && username) {
+      throw new Error(
+        '동기화용 WebDAV 비밀번호가 없습니다. 동기화 화면에서 "수정"을 눌러 비밀번호를 다시 입력해 주세요.'
+      )
+    }
+    return {
+      serverUrl,
+      folder: settings.syncWebDavFolder || DEFAULT_WEBDAV_SYNC_FOLDER,
+      auth: { username, password }
+    }
+  }
+
+  async function runWebDavSync(): Promise<SyncOutcome> {
+    const syncTarget = await resolveSyncTarget()
+
+    await backfillContentHashes()
+    const result = await synchronizeWithWebDav(
+      {
+        ...syncTarget,
+        deviceLabel: await resolveDeviceLabel(),
+        loadBookBinary: (book) => platformStorage.loadBookBinary(book.id, book.storedPath)
+      },
+      {
+        books: books.value,
+        positions: { ...positions.value },
+        bookmarks: { ...bookmarks.value },
+        tombstones: { ...bookmarkTombstones.value }
+      }
+    )
+
+    const next = reconcileWithCurrent(
+      { positions: positions.value, bookmarks: bookmarks.value, tombstones: bookmarkTombstones.value },
+      result
+    )
+    positions.value = next.positions
+    bookmarks.value = next.bookmarks
+    bookmarkTombstones.value = next.tombstones
+    remoteOnlyBooks.value = result.remoteOnly
+    syncDevices.value = result.devices
+    for (const book of books.value) {
+      if (positions.value[book.id]) book.lastLocation = positions.value[book.id]
     }
     await persistAll()
-    lastSyncTime.value = Date.now()
-    return updatedCount
+
+    const otherDevices = result.devices.length - 1
+    const parts = [`다른 기기 ${otherDevices}대`, `${result.updatedCount}권 위치 갱신`]
+    if (result.bookFilesUploaded > 0) parts.push(`책 파일 ${result.bookFilesUploaded}개 올림`)
+    const uploadNote = result.bookUploadError ? ` · 책 파일 올리기 실패: ${result.bookUploadError}` : ''
+    return {
+      updatedCount: result.updatedCount,
+      message: `WebDAV 동기화 완료 (${parts.join(' · ')})${uploadNote}`
+    }
+  }
+
+  /**
+   * Downloads a book another device is reading (its file is in the sync folder) into this library.
+   * It opens at that device's position: the import picks up the last sync's data.
+   */
+  async function downloadSyncedBook(syncKey: string): Promise<BookMeta> {
+    const item = remoteOnlyBooks.value.find((r) => r.info.syncKey === syncKey)
+    const sha = item ? remoteBookSha256(item) : undefined
+    if (!item || !sha) {
+      throw new Error('이 책은 서버에서 받을 수 없습니다. 동기화를 다시 해 주세요.')
+    }
+    const buffer = await downloadBookFile(await resolveSyncTarget(), sha, item.info.format)
+    if (!buffer) {
+      throw new Error('서버에 이 책 파일이 없습니다. 책을 읽던 기기에서 먼저 동기화해 주세요.')
+    }
+    if ((await sha256Hex(buffer)) !== sha) {
+      throw new Error('받은 파일이 원래 책과 다릅니다(SHA-256 불일치). 서버의 파일을 확인해 주세요.')
+    }
+    const name = item.info.fileName || `${item.info.title}.${item.info.format}`
+    const added = await addBookFromBuffer(buffer, name, item.info.format, item.info.sourceUrl)
+    await refreshRemoteOnlyFromCache()
+    return added
+  }
+
+  /** Forgets what the last sync saw (devices, books read elsewhere): used when the target changes. */
+  async function resetSyncView(): Promise<void> {
+    await clearWebDavSyncCache()
+    syncDevices.value = []
+    remoteOnlyBooks.value = []
+    lastSyncError.value = ''
+  }
+
+  /**
+   * Registers (or edits) the WebDAV server used for sync. It is a single account of its own,
+   * separate from the WebDAV connections saved for downloading books. An empty password keeps the
+   * stored one.
+   */
+  async function saveSyncWebDavAccount(input: SyncWebDavAccountInput): Promise<void> {
+    const settings = useSettingsStore().settings
+    const url = normalizeSyncServerUrl(input.url)
+    const folder = normalizeSyncFolder(input.folder, DEFAULT_WEBDAV_SYNC_FOLDER)
+    const username = input.username.trim()
+    const remember = Boolean(input.rememberPassword)
+    const password = input.password || (username ? await getSyncWebDavPassword() : '')
+
+    // Re-store even an unchanged password so a changed "remember" choice takes effect.
+    await removeSyncWebDavPassword()
+    if (password) {
+      await setSyncWebDavPassword(password, {
+        remember,
+        webStorageConsent: input.webStorageConsent
+      })
+    }
+
+    const targetChanged =
+      url !== (settings.syncWebDavUrl ?? '') ||
+      folder !== (settings.syncWebDavFolder || DEFAULT_WEBDAV_SYNC_FOLDER)
+    settings.syncWebDavUrl = url
+    settings.syncWebDavUsername = username
+    settings.syncWebDavRememberPassword = remember
+    settings.syncWebDavFolder = folder
+    if (targetChanged) await resetSyncView()
+  }
+
+  /** Removes the sync WebDAV account and its password; this device's library is untouched. */
+  async function disconnectSyncWebDav(): Promise<void> {
+    const settings = useSettingsStore().settings
+    if (autoSyncTimer) {
+      clearTimeout(autoSyncTimer)
+      autoSyncTimer = null
+    }
+    await removeSyncWebDavPassword()
+    settings.syncWebDavUrl = ''
+    settings.syncWebDavUsername = ''
+    await resetSyncView()
+  }
+
+  /**
+   * Syncs with the sync WebDAV server. A call made while a sync is running joins that sync
+   * instead of starting a second one.
+   */
+  async function syncNow(): Promise<SyncOutcome> {
+    if (inflightSync) return inflightSync
+    isSyncing.value = true
+    inflightSync = (async () => {
+      try {
+        const outcome = await runWebDavSync()
+        lastSyncTime.value = Date.now()
+        lastSyncError.value = ''
+        syncStatusMessage.value = outcome.message
+        return outcome
+      } finally {
+        isSyncing.value = false
+        inflightSync = null
+      }
+    })()
+    return inflightSync
+  }
+
+  /**
+   * After a sync, the newest position another device reported for this book, if it is newer
+   * than `sinceUpdatedAt` (the position the book was opened at) and somewhere else.
+   */
+  async function findNewerRemotePosition(
+    bookId: string,
+    sinceUpdatedAt: number,
+    currentLocator: string
+  ): Promise<{ location: ReadingLocation; deviceLabel: string } | null> {
+    const book = books.value.find((b) => b.id === bookId)
+    if (!book) return null
+    const ownId = cachedDeviceId || (cachedDeviceId = await getOrCreateDeviceId())
+    const merged = await getCachedRemoteState()
+    const candidate = merged?.positions[bookSyncKey(book)]
+    const label = candidate ? merged?.deviceLabels[candidate.deviceId] || '' : ''
+    if (
+      !candidate ||
+      candidate.deviceId === ownId ||
+      candidate.updatedAt <= sinceUpdatedAt ||
+      candidate.locator === currentLocator
+    ) {
+      return null
+    }
+    return { location: { ...candidate, bookId }, deviceLabel: label || '다른 기기' }
+  }
+
+  /**
+   * JSON snapshot for copying reading data to another device by hand. It is the same document a
+   * device uploads to WebDAV, so books are matched by file content (SHA-256) on the other device,
+   * not by the local book id (which depends on the file name).
+   */
+  async function exportSyncSnapshot(): Promise<string> {
+    await backfillContentHashes()
+    const doc = buildDeviceDocument(
+      {
+        books: books.value,
+        positions: positions.value,
+        bookmarks: bookmarks.value,
+        tombstones: bookmarkTombstones.value
+      },
+      await getOrCreateDeviceId(),
+      await resolveDeviceLabel(),
+      Date.now(),
+      Number.POSITIVE_INFINITY
+    )
+    return JSON.stringify(doc, null, 2)
+  }
+
+  /** Turns pasted snapshot text (current format, or the old v1 `SyncPayload`) into a device document. */
+  function parseSnapshot(jsonText: string): DeviceSyncDocument {
+    let raw: unknown
+    try {
+      raw = JSON.parse(jsonText)
+    } catch {
+      throw new Error('JSON 형식이 올바르지 않습니다. 내보내기로 만든 텍스트 전체를 붙여넣어 주세요.')
+    }
+    const record = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null
+    if (record?.schema === 'easyviewer.device-sync') {
+      const doc = sanitizeDeviceDocument(raw)
+      if (!doc) throw new Error('동기화 스냅샷의 내용이 올바르지 않습니다.')
+      return doc
+    }
+    if (record && record.positions && typeof record.positions === 'object') {
+      // v1 snapshot: keyed by the exporting device's book id. Only books with the same id here match.
+      const legacy = raw as SyncPayload
+      const keyFor = (bookId: string) => {
+        const book = books.value.find((b) => b.id === bookId)
+        return book ? bookSyncKey(book) : `id:${bookId}`
+      }
+      const docPositions: Record<string, ReadingLocation> = {}
+      for (const [bookId, loc] of Object.entries(sanitizeReadingPositions(legacy.positions))) {
+        docPositions[keyFor(bookId)] = { ...loc, bookId: keyFor(bookId) }
+      }
+      const docBookmarks: Record<string, BookmarkItem[]> = {}
+      for (const [bookId, list] of Object.entries(sanitizeBookmarks(legacy.bookmarks ?? {}))) {
+        docBookmarks[keyFor(bookId)] = list
+      }
+      const doc = sanitizeDeviceDocument({
+        schema: 'easyviewer.device-sync',
+        version: 2,
+        deviceId: typeof legacy.deviceId === 'string' && legacy.deviceId ? legacy.deviceId : 'snapshot',
+        deviceLabel: '스냅샷',
+        updatedAt: typeof legacy.exportedAt === 'number' ? legacy.exportedAt : Date.now(),
+        books: {},
+        positions: docPositions,
+        bookmarks: docBookmarks,
+        bookmarkTombstones: {}
+      })
+      if (!doc) throw new Error('동기화 스냅샷의 내용이 올바르지 않습니다.')
+      return doc
+    }
+    throw new Error('EasyViewer 동기화 스냅샷이 아닙니다. 내보내기로 만든 텍스트를 붙여넣어 주세요.')
+  }
+
+  /**
+   * Merges a pasted snapshot: newer reading positions win, bookmarks are combined (deletions
+   * respected). Books not in this library are only counted.
+   */
+  async function importSyncSnapshot(
+    jsonText: string
+  ): Promise<{ updatedCount: number; bookmarkCount: number; missingBooks: number }> {
+    const doc = parseSnapshot(jsonText)
+    const merged = mergeDeviceDocuments([doc])
+    const bookmarkTotal = (map: Record<string, BookmarkItem[]>) =>
+      Object.values(map).reduce((n, list) => n + list.length, 0)
+    const bookmarksBefore = bookmarkTotal(bookmarks.value)
+    const applied = applyMergedState(
+      {
+        books: books.value,
+        positions: positions.value,
+        bookmarks: bookmarks.value,
+        tombstones: bookmarkTombstones.value
+      },
+      merged
+    )
+    positions.value = applied.positions
+    bookmarks.value = applied.bookmarks
+    bookmarkTombstones.value = applied.tombstones
+    for (const book of books.value) {
+      if (positions.value[book.id]) book.lastLocation = positions.value[book.id]
+    }
+    await persistAll()
+    scheduleAutoSync()
+
+    const localKeys = new Set(books.value.map((b) => bookSyncKey(b)))
+    const snapshotKeys = new Set([...Object.keys(doc.positions), ...Object.keys(doc.bookmarks)])
+    return {
+      updatedCount: applied.updatedCount,
+      bookmarkCount: Math.max(0, bookmarkTotal(applied.bookmarks) - bookmarksBefore),
+      missingBooks: [...snapshotKeys].filter((key) => !localKeys.has(key)).length
+    }
   }
 
   return {
@@ -437,6 +865,10 @@ export const useBookStore = defineStore('books', () => {
     isSyncing,
     lastSyncTime,
     syncStatusMessage,
+    lastSyncError,
+    bookmarkTombstones,
+    remoteOnlyBooks,
+    syncDevices,
     deleteFileOnRemove,
     setDeleteFileOnRemove,
     willDeleteFileOnRemove,
@@ -450,6 +882,15 @@ export const useBookStore = defineStore('books', () => {
     addBookmark,
     removeBookmark,
     syncNow,
+    scheduleAutoSync,
+    flushAutoSync,
+    autoSyncOnStartup,
+    isAutoSyncActive,
+    saveSyncWebDavAccount,
+    disconnectSyncWebDav,
+    downloadSyncedBook,
+    findNewerRemotePosition,
+    refreshRemoteOnlyFromCache,
     exportSyncSnapshot,
     importSyncSnapshot
   }

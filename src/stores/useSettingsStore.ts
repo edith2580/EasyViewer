@@ -13,7 +13,10 @@ const DEFAULT_SETTINGS: ViewerSettings = {
   lineHeight: 1.75,
   pageMargin: 32,
   autoSync: true,
-  syncEndpoint: '',
+  syncWebDavUrl: '',
+  syncWebDavUsername: '',
+  syncWebDavRememberPassword: true,
+  syncWebDavFolder: '/home/easyviewer',
   txtTocRules: []
 }
 
@@ -24,9 +27,21 @@ export const useSettingsStore = defineStore('settings', () => {
   async function initSettings() {
     if (isLoaded.value) return
     const saved = await platformStorage.getItem<Partial<ViewerSettings>>(SETTINGS_STORAGE_KEY, {})
+    // Dropped from older saved settings: the removed HTTP sync-server mode, and the link to a
+    // download WebDAV connection (sync now has its own WebDAV account).
+    const {
+      syncEndpoint: _endpoint,
+      syncProvider: _provider,
+      syncWebDavConnectionId: _connectionId,
+      ...current
+    } = saved as Partial<ViewerSettings> & {
+      syncEndpoint?: unknown
+      syncProvider?: unknown
+      syncWebDavConnectionId?: unknown
+    }
     settings.value = {
       ...DEFAULT_SETTINGS,
-      ...saved,
+      ...current,
       txtTocRules: Array.isArray(saved.txtTocRules) ? saved.txtTocRules : []
     }
     applyGlobalThemeClass(settings.value.theme)

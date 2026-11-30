@@ -1,5 +1,22 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted } from 'vue'
 import { RouterView } from 'vue-router'
+import { useBookStore } from '@/stores/useBookStore'
+
+const bookStore = useBookStore()
+
+/** Leaving the app (background / tab hidden): send pending reading positions right away. */
+function handleVisibilityChange() {
+  if (document.visibilityState === 'hidden') void bookStore.flushAutoSync()
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+})
 </script>
 
 <template>
