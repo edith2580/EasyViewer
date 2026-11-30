@@ -660,6 +660,15 @@ export function createRemoteProxyHandler({
           )
           return
         }
+        // OpenSSL's view of an HTTPS stream rewritten by an inspecting program (AdGuard, antivirus).
+        if (isHttps && /wrong version number|packet length too long|bad record mac|decryption failed/i.test(msg)) {
+          failAndFinish(
+            502,
+            `서버와의 HTTPS 연결이 중간에서 깨졌습니다. AdGuard·백신 등의 HTTPS 검사 기능이 연결을 가로채고 있을 수 있습니다. 그 프로그램에서 이 앱(또는 동기화 서버 주소)을 HTTPS 검사에서 제외해 주세요. (${msg})`,
+            'TLS_INTERCEPTED'
+          )
+          return
+        }
         failAndFinish(err.statusCode || 502, `원격 서버 연결 실패: ${msg}`, err.code || 'REMOTE_FETCH_FAILED')
       })
 

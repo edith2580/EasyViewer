@@ -83,6 +83,20 @@ describe('remoteFetch native bridge: binary responses and pinned self-signed TLS
     expect(describeTlsConsent({ origin: err.origin, fingerprint: err.certFingerprint, certChanged: true })).toContain('중간자 공격')
   })
 
+  it('shows an intercepted-HTTPS failure as its plain message, not a certificate prompt', async () => {
+    mockIPC((cmd) => {
+      if (cmd === 'safe_remote_fetch') {
+        throw 'TLS_INTERCEPTED: 서버와의 HTTPS 연결이 중간에서 깨졌습니다. AdGuard·백신 등의 HTTPS 검사 기능이 EasyViewer의 연결을 가로채고 있을 수 있습니다. (client error (Connect): received corrupt message of type InvalidContentType)'
+      }
+      return null
+    })
+    const err = await remoteFetch('https://nas-intercepted.example.com/dav/').catch((e) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect(err).not.toBeInstanceOf(RemoteFetchConsentError)
+    expect(err.message.startsWith('서버와의 HTTPS 연결이 중간에서 깨졌습니다')).toBe(true)
+    expect(err.message).toContain('AdGuard')
+  })
+
   it('refuses credentials or sync data over plain HTTP to an internet host on the web path', async () => {
     await expect(
       remoteFetch('http://sync.example.com/payload', { forbidPlaintextPublic: true })

@@ -275,7 +275,8 @@ export async function remoteFetch(url: string, options: RemoteFetchOptions = {})
           .replace(/\s*\[cert-changed\]/, '')
         throw new RemoteFetchConsentError(code, origin, cleanMsg, tls)
       }
-      throw new Error(msg.replace(/^INSECURE_HTTP_BLOCKED:\s*/, ''))
+      // These codes carry a complete user-facing message: show it without the code.
+      throw new Error(msg.replace(/^(?:INSECURE_HTTP_BLOCKED|TLS_INTERCEPTED):\s*/, ''))
     }
   }
 

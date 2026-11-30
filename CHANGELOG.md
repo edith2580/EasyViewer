@@ -1,5 +1,14 @@
 # 변경 내역 (Changelog)
 
+## Unreleased
+
+### 개선
+- **HTTPS 검사 프로그램(AdGuard·백신 등) 사용 시 동기화 안정화**
+  - 서버 연결을 맺는 단계에서 실패하면 잠깐 기다렸다 최대 2번 다시 시도 (요청을 보내기 전 단계라 책 파일 업로드·삭제도 안전하게 재시도)
+  - 그래도 실패하면 `received corrupt message of type InvalidContentType` 같은 기술 메시지 대신 "HTTPS 검사 기능이 연결을 가로채고 있을 수 있다"는 원인과 해결 방법(EasyViewer 또는 동기화 서버 주소를 검사 대상에서 제외)을 안내
+
+---
+
 ## v0.3.2
 
 ### 개선

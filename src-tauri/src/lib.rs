@@ -30,6 +30,10 @@ fn max_request_body_bytes(method: &reqwest::Method) -> usize {
 const MAX_REDIRECTS: usize = 5;
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 const CONNECT_TIMEOUT_SECS: u64 = 10;
+/// Extra attempts when setting up the connection fails (the request was not sent, so even a PUT or
+/// DELETE is safe to repeat). HTTPS-inspecting software (AdGuard, antivirus) breaks some handshakes.
+const CONNECT_RETRIES: u32 = 2;
+const CONNECT_RETRY_DELAY_MS: u64 = 400;
 
 #[cfg(desktop)]
 #[derive(Default)]
@@ -1634,6 +1638,17 @@ fn error_chain_text(err: &(dyn std::error::Error + 'static)) -> String {
     text
 }
 
+/// The TLS stream carried data that is not TLS: something between the app and the server (usually
+/// an HTTPS-inspecting program such as AdGuard or an antivirus) is rewriting the connection.
+fn looks_like_intercepted_tls(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    ["invalidcontenttype", "corrupt message", "corruptmessage"]
+        .iter()
+        .any(|needle| lower.contains(needle))
+}
+
+const TLS_INTERCEPTED_MESSAGE: &str = "TLS_INTERCEPTED: 서버와의 HTTPS 연결이 중간에서 깨졌습니다. AdGuard·백신 등의 HTTPS 검사 기능이 EasyViewer의 연결을 가로채고 있을 수 있습니다. 그 프로그램에서 EasyViewer를 HTTPS 검사 대상에서 빼거나, 동기화 서버 주소를 제외 목록에 넣어 주세요.";
+
 fn looks_like_tls_error(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     ["certificate", "tls", "self-signed", "self signed", "unknown issuer", "invalidcert"]
@@ -1771,12 +1786,38 @@ async fn safe_remote_fetch(request: SafeRemoteFetchRequest) -> Result<tauri::ipc
             req_builder = req_builder.body(body_bytes.clone());
         }
 
-        let mut response = match req_builder.send().await {
+        // Connection setup can fail transiently (HTTPS-inspecting software breaks some handshakes):
+        // the request was not sent yet, so it is retried a couple of times with a fresh connection.
+        let mut attempt: u32 = 0;
+        let sent = loop {
+            let Some(builder) = req_builder.try_clone() else {
+                break req_builder.send().await;
+            };
+            match builder.send().await {
+                Err(e)
+                    if e.is_connect()
+                        && !e.is_timeout()
+                        && attempt < CONNECT_RETRIES
+                        && Instant::now() + Duration::from_millis(CONNECT_RETRY_DELAY_MS) < deadline =>
+                {
+                    attempt += 1;
+                    let delay = Duration::from_millis(CONNECT_RETRY_DELAY_MS * u64::from(attempt));
+                    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(delay)).await;
+                }
+                other => break other,
+            }
+        };
+
+        let mut response = match sent {
             Ok(resp) => resp,
             Err(e) => {
                 let msg = error_chain_text(&e);
                 if e.is_timeout() || Instant::now() >= deadline {
                     return Err(format!("TIMEOUT: 원격 요청 제한 시간이 초과되었습니다: {msg}"));
+                }
+                // Checked before the certificate branch: this is not a certificate the user can approve.
+                if looks_like_intercepted_tls(&msg) {
+                    return Err(format!("{TLS_INTERCEPTED_MESSAGE} ({msg})"));
                 }
                 let on_initial_host =
                     tls_pin_host(&current_url).as_deref() == Some(initial_host.as_str());
@@ -2054,6 +2095,12 @@ mod tests {
         assert!(check_delete_target(&reqwest::Method::GET, &Url::parse("https://nas.example/any").unwrap()).is_ok());
         assert!(is_allowed_method("TRACE").is_err());
         assert!(is_allowed_method("CONNECT").is_err());
+        // Broken HTTPS from an inspecting proxy is recognised; ordinary errors are not.
+        assert!(looks_like_intercepted_tls(
+            "error sending request for url (https://nas/x): client error (Connect): received corrupt message of type InvalidContentType"
+        ));
+        assert!(!looks_like_intercepted_tls("client error (Connect): tcp connect error: connection refused"));
+        assert!(!looks_like_intercepted_tls("invalid peer certificate: UnknownIssuer"));
         // Only PUT (book upload) gets the larger body limit.
         assert_eq!(max_request_body_bytes(&reqwest::Method::PUT), 64 * 1024 * 1024);
         assert_eq!(max_request_body_bytes(&reqwest::Method::POST), 1024 * 1024);
