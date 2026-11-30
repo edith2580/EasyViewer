@@ -1,6 +1,6 @@
 # 변경 내역 (Changelog)
 
-## Unreleased
+## v0.3.3
 
 ### 개선
 - **HTTPS 검사 프로그램(AdGuard·백신 등) 사용 시 동기화 안정화**
