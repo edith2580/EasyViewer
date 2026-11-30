@@ -58,6 +58,17 @@ const BOOKMARKS_KEY = 'bookmarks_v1'
 const SAMPLES_SEEDED_KEY = 'samples_seeded_v1'
 const DELETE_FILE_ON_REMOVE_KEY = 'delete_file_on_remove_v1'
 const BOOKMARK_TOMBSTONES_KEY = 'bookmark_tombstones_v1'
+/** syncKey → time a book was deleted on every device (shared through WebDAV sync). */
+const BOOK_DELETIONS_KEY = 'book_deletions_v1'
+
+/** Entries of `mine` that are newer than (or missing from) `theirs`. */
+function newerEntries(mine: Record<string, number>, theirs: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const [key, at] of Object.entries(mine)) {
+    if ((theirs[key] ?? -Infinity) < at) out[key] = at
+  }
+  return out
+}
 /** Reading-position changes are batched: auto-sync runs this long after the last change. */
 export const AUTO_SYNC_DELAY_MS = 30_000
 
@@ -120,6 +131,8 @@ export const useBookStore = defineStore('books', () => {
   /** Books other devices are reading that are not in this library (WebDAV sync). */
   const remoteOnlyBooks = ref<RemoteBookState[]>([])
   const syncDevices = ref<SyncDeviceSummary[]>([])
+  /** syncKey → time the book was deleted on every device; passed on to other devices. */
+  const bookDeletions = ref<Record<string, number>>({})
   /**
    * Desktop app: also delete the book's file from the storage folder when it is removed from
    * the library. Off by default (the folder is user-visible and may hold the user's own files).
@@ -138,6 +151,7 @@ export const useBookStore = defineStore('books', () => {
     deleteFileOnRemove.value = await platformStorage.getItem<boolean>(DELETE_FILE_ON_REMOVE_KEY, false)
     bookmarks.value = await platformStorage.getItem<Record<string, BookmarkItem[]>>(BOOKMARKS_KEY, {})
     bookmarkTombstones.value = await platformStorage.getItem<BookmarkTombstones>(BOOKMARK_TOMBSTONES_KEY, {})
+    bookDeletions.value = await platformStorage.getItem<Record<string, number>>(BOOK_DELETIONS_KEY, {})
 
     await prepareBookFiles()
 
@@ -163,6 +177,7 @@ export const useBookStore = defineStore('books', () => {
     await platformStorage.setItem(POSITIONS_KEY, positions.value)
     await platformStorage.setItem(BOOKMARKS_KEY, bookmarks.value)
     await platformStorage.setItem(BOOKMARK_TOMBSTONES_KEY, bookmarkTombstones.value)
+    await platformStorage.setItem(BOOK_DELETIONS_KEY, bookDeletions.value)
   }
 
   /** Rebuilds the "read on other devices" list from the last WebDAV sync (no network). */
@@ -178,7 +193,8 @@ export const useBookStore = defineStore('books', () => {
                 books: books.value,
                 positions: positions.value,
                 bookmarks: bookmarks.value,
-                tombstones: bookmarkTombstones.value
+                tombstones: bookmarkTombstones.value,
+                deletedBooks: bookDeletions.value
               },
               merged
             ).remoteOnly,
@@ -383,6 +399,75 @@ export const useBookStore = defineStore('books', () => {
     await persistAll()
     await refreshRemoteOnlyFromCache()
     return deleteFile
+  }
+
+  /**
+   * Drops a book and its reading data from this library without saving (the caller persists).
+   * Its file is deleted under the same rule as the trash button. Returns false if not found.
+   */
+  async function removeBookLocally(bookId: string): Promise<boolean> {
+    const book = books.value.find((b) => b.id === bookId)
+    if (!book) return false
+    const deleteFile = await willDeleteFileOnRemove(bookId)
+    books.value = books.value.filter((b) => b.id !== bookId)
+    delete positions.value[bookId]
+    delete bookmarks.value[bookId]
+    delete bookmarkTombstones.value[bookId]
+    if (deleteFile) {
+      try {
+        await platformStorage.removeBookBinary(bookId, book.storedPath)
+      } catch {
+        // The file may already be gone; the library entry is removed either way.
+      }
+    }
+    return true
+  }
+
+  /** Whether a sync server is registered (deletions "on every device" need one). */
+  function isSyncConfigured(): boolean {
+    return Boolean(useSettingsStore().settings.syncWebDavUrl)
+  }
+
+  /** Syncs in the background right away when a sync server is registered (errors → lastSyncError). */
+  function syncSoon() {
+    if (!isSyncConfigured()) return
+    if (autoSyncTimer) {
+      clearTimeout(autoSyncTimer)
+      autoSyncTimer = null
+    }
+    void syncNow().then(
+      () => {
+        lastSyncError.value = ''
+      },
+      (err: unknown) => {
+        lastSyncError.value = err instanceof Error ? err.message : String(err)
+      }
+    )
+  }
+
+  /**
+   * Removes a book here and records it as deleted on every device: on their next sync, other
+   * devices remove their copy and the book file is deleted from the sync folder on the server.
+   */
+  async function removeBookEverywhere(bookId: string): Promise<boolean> {
+    const book = books.value.find((b) => b.id === bookId)
+    if (!book) return false
+    bookDeletions.value = { ...bookDeletions.value, [bookSyncKey(book)]: Date.now() }
+    const fileDeleted = await removeBook(bookId)
+    syncSoon()
+    return fileDeleted
+  }
+
+  /** Deletes books that only other devices have (by syncKey) on every device. */
+  async function deleteRemoteBooksEverywhere(syncKeys: string[]): Promise<void> {
+    if (syncKeys.length === 0) return
+    const now = Date.now()
+    const next = { ...bookDeletions.value }
+    for (const key of syncKeys) next[key] = now
+    bookDeletions.value = next
+    await platformStorage.setItem(BOOK_DELETIONS_KEY, bookDeletions.value)
+    await refreshRemoteOnlyFromCache()
+    syncSoon()
   }
 
   async function setDeleteFileOnRemove(value: boolean) {
@@ -597,7 +682,8 @@ export const useBookStore = defineStore('books', () => {
         books: books.value,
         positions: { ...positions.value },
         bookmarks: { ...bookmarks.value },
-        tombstones: { ...bookmarkTombstones.value }
+        tombstones: { ...bookmarkTombstones.value },
+        deletedBooks: { ...bookDeletions.value }
       }
     )
 
@@ -608,8 +694,15 @@ export const useBookStore = defineStore('books', () => {
     positions.value = next.positions
     bookmarks.value = next.bookmarks
     bookmarkTombstones.value = next.tombstones
+    // Keep deletions made here while the sync was running.
+    bookDeletions.value = { ...result.deletedBooks, ...newerEntries(bookDeletions.value, result.deletedBooks) }
     remoteOnlyBooks.value = result.remoteOnly
     syncDevices.value = result.devices
+    // Books another device deleted on every device leave this library too.
+    let removedHere = 0
+    for (const bookId of result.removedBookIds) {
+      if (await removeBookLocally(bookId)) removedHere++
+    }
     for (const book of books.value) {
       if (positions.value[book.id]) book.lastLocation = positions.value[book.id]
     }
@@ -617,8 +710,10 @@ export const useBookStore = defineStore('books', () => {
 
     const otherDevices = result.devices.length - 1
     const parts = [`다른 기기 ${otherDevices}대`, `${result.updatedCount}권 위치 갱신`]
+    if (removedHere > 0) parts.push(`다른 기기에서 삭제한 책 ${removedHere}권 정리`)
     if (result.bookFilesUploaded > 0) parts.push(`책 파일 ${result.bookFilesUploaded}개 올림`)
-    const uploadNote = result.bookUploadError ? ` · 책 파일 올리기 실패: ${result.bookUploadError}` : ''
+    if (result.bookFilesDeleted > 0) parts.push(`서버의 책 파일 ${result.bookFilesDeleted}개 삭제`)
+    const uploadNote = result.bookUploadError ? ` · ${result.bookUploadError}` : ''
     return {
       updatedCount: result.updatedCount,
       message: `WebDAV 동기화 완료 (${parts.join(' · ')})${uploadNote}`
@@ -888,6 +983,10 @@ export const useBookStore = defineStore('books', () => {
     isAutoSyncActive,
     saveSyncWebDavAccount,
     disconnectSyncWebDav,
+    bookDeletions,
+    isSyncConfigured,
+    removeBookEverywhere,
+    deleteRemoteBooksEverywhere,
     downloadSyncedBook,
     findNewerRemotePosition,
     refreshRemoteOnlyFromCache,

@@ -237,6 +237,21 @@ export async function putWebDavBinary(
   failForStatus(res.status, '책 파일 올리기')
 }
 
+/**
+ * DELETEs a book file in the sync folder (the network layer allows DELETE nowhere else).
+ * A file that is already gone is fine.
+ */
+export async function deleteWebDavFile(fileUrl: string, auth: WebDavAuth): Promise<void> {
+  const res = await remoteFetch(fileUrl, {
+    method: 'DELETE',
+    headers: authHeaders(auth),
+    forbidPlaintextPublic: true,
+    maxResponseBytes: 1024 * 1024
+  })
+  if (res.status === 200 || res.status === 204 || res.status === 404 || res.ok) return
+  failForStatus(res.status, '책 파일 삭제')
+}
+
 /** GETs a binary file (a book); `null` when it does not exist. */
 export async function getWebDavBinary(
   fileUrl: string,

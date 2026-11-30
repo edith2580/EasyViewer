@@ -61,6 +61,9 @@ function installFakeWebDav() {
       const f = files.get(path)
       return f ? new Response(f.body, { status: 200 }) : new Response('', { status: 404 })
     }
+    if (method === 'DELETE') {
+      return files.delete(path) ? new Response(null, { status: 204 }) : new Response('', { status: 404 })
+    }
     return new Response('', { status: 405 })
   })
   return { dirs, files, calls }
@@ -208,5 +211,116 @@ describe('useBookStore: receiving a book read on another device', () => {
     await store.syncNow()
     await expect(store.downloadSyncedBook(key)).rejects.toThrow('SHA-256 불일치')
     expect(store.books.some((b) => b.contentSha256 === sha)).toBe(false)
+  })
+})
+
+describe('deleting a book on every device', () => {
+  beforeEach(async () => {
+    setActivePinia(createPinia())
+    await platformStorage.setItem(WEBDAV_SYNC_CACHE_KEY, null)
+    await platformStorage.setItem('book_deletions_v1', {})
+    await removeSyncWebDavPassword()
+    const s = useSettingsStore().settings
+    s.syncWebDavUrl = SERVER
+    s.syncWebDavUsername = 'reader'
+    await setSyncWebDavPassword('pw', { remember: false })
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  function otherDevice(deletedBooks: Record<string, number>, books: DeviceSyncDocument['books'] = {}): DeviceSyncDocument {
+    return {
+      schema: 'easyviewer.device-sync',
+      version: 2,
+      deviceId: 'dev-a',
+      deviceLabel: 'Windows',
+      updatedAt: Date.now(),
+      books,
+      positions: {},
+      bookmarks: {},
+      bookmarkTombstones: {},
+      deletedBooks
+    }
+  }
+
+  function prepareServer(dav: ReturnType<typeof installFakeWebDav>) {
+    for (const d of ['/dav/home/easyviewer/', '/dav/home/easyviewer/sync-v2/', DEVICES_DIR, BOOKS_DIR]) dav.dirs.add(d)
+  }
+
+  it('another device deleted it: this device removes it from its library and the server file goes', async () => {
+    const dav = installFakeWebDav()
+    prepareServer(dav)
+    const store = useBookStore()
+    const bytes = new TextEncoder().encode('소설 1-190 본문')
+    const old = await store.addBookFromBuffer(bytes.slice().buffer, '소설 1-190.txt', 'txt')
+    await store.saveReadingLocation(old.id, 'offset:3', 30)
+    const key = `sha256:${old.contentSha256}`
+    dav.files.set(`${BOOKS_DIR}${old.contentSha256}.txt`, { body: bytes, etag: 1 })
+    dav.files.set(`${DEVICES_DIR}dev-a.json`, { body: JSON.stringify(otherDevice({ [key]: Date.now() + 1000 })), etag: 2 })
+
+    const outcome = await store.syncNow()
+
+    expect(store.books.some((b) => b.id === old.id)).toBe(false)
+    expect(store.positions[old.id]).toBeUndefined()
+    expect(outcome.message).toContain('다른 기기에서 삭제한 책 1권 정리')
+    expect(dav.calls).toContain(`DELETE ${BOOKS_DIR}${old.contentSha256}.txt`)
+    expect(dav.files.has(`${BOOKS_DIR}${old.contentSha256}.txt`)).toBe(false)
+    // The deletion is passed on in this device's own document.
+    const ownId = (await import('@/services/sync/syncService')).getOrCreateDeviceId
+    const own = JSON.parse(String(dav.files.get(`${DEVICES_DIR}${await ownId()}.json`)!.body)) as DeviceSyncDocument
+    expect(own.deletedBooks?.[key]).toBeGreaterThan(0)
+  })
+
+  it('a copy added again after the deletion stays, and its server file is not deleted', async () => {
+    const dav = installFakeWebDav()
+    prepareServer(dav)
+    const store = useBookStore()
+    const bytes = new TextEncoder().encode('다시 추가한 책')
+    const book = await store.addBookFromBuffer(bytes.slice().buffer, '다시.txt', 'txt')
+    const key = `sha256:${book.contentSha256}`
+    dav.files.set(`${BOOKS_DIR}${book.contentSha256}.txt`, { body: bytes, etag: 1 })
+    // Deleted an hour before this copy was added.
+    dav.files.set(`${DEVICES_DIR}dev-a.json`, { body: JSON.stringify(otherDevice({ [key]: Date.now() - 3_600_000 })), etag: 2 })
+
+    await store.syncNow()
+
+    expect(store.books.some((b) => b.id === book.id)).toBe(true)
+    expect(dav.calls.some((c) => c.startsWith('DELETE'))).toBe(false)
+  })
+
+  it('removeBookEverywhere removes it here, syncs, and deletes the server file', async () => {
+    const dav = installFakeWebDav()
+    prepareServer(dav)
+    const store = useBookStore()
+    const bytes = new TextEncoder().encode('지울 책')
+    const book = await store.addBookFromBuffer(bytes.slice().buffer, '지울.txt', 'txt')
+    dav.files.set(`${BOOKS_DIR}${book.contentSha256}.txt`, { body: bytes, etag: 1 })
+
+    await store.removeBookEverywhere(book.id)
+    await vi.waitFor(() => expect(dav.calls).toContain(`DELETE ${BOOKS_DIR}${book.contentSha256}.txt`))
+
+    expect(store.books.some((b) => b.id === book.id)).toBe(false)
+    expect(store.bookDeletions[`sha256:${book.contentSha256}`]).toBeGreaterThan(0)
+    await vi.waitFor(() => expect(store.isSyncing).toBe(false))
+  })
+
+  it('a book only another device has disappears from the list once deleted everywhere', async () => {
+    const dav = installFakeWebDav()
+    prepareServer(dav)
+    const sha = 'f'.repeat(64)
+    const key = `sha256:${sha}`
+    const info = { syncKey: key, title: '소설 1-190', author: '', format: 'txt' as const, fileSize: 5, contentSha256: sha, lastOpenedAt: Date.now() - 60_000 }
+    dav.files.set(`${DEVICES_DIR}dev-a.json`, { body: JSON.stringify({ ...otherDevice({}), books: { [key]: info }, positions: { [key]: { bookId: key, locator: 'offset:1', percentage: 1, updatedAt: Date.now() - 60_000, deviceId: 'dev-a' } } }), etag: 1 })
+    dav.files.set(`${BOOKS_DIR}${sha}.txt`, { body: new TextEncoder().encode('xxxxx'), etag: 2 })
+
+    const store = useBookStore()
+    await store.syncNow()
+    expect(store.remoteOnlyBooks.map((r) => r.info.syncKey)).toEqual([key])
+
+    await store.deleteRemoteBooksEverywhere([key])
+    expect(store.remoteOnlyBooks).toHaveLength(0)
+    await vi.waitFor(() => expect(dav.files.has(`${BOOKS_DIR}${sha}.txt`)).toBe(false))
+    await vi.waitFor(() => expect(store.isSyncing).toBe(false))
   })
 })

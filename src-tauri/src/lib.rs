@@ -194,10 +194,36 @@ pub fn classify_ip_str(raw: &str) -> Result<IpClassification, String> {
 fn is_allowed_method(method: &str) -> Result<reqwest::Method, String> {
     let upper = method.trim().to_ascii_uppercase();
     match upper.as_str() {
-        "GET" | "HEAD" | "OPTIONS" | "PROPFIND" | "POST" | "PUT" | "MKCOL" => {
+        "GET" | "HEAD" | "OPTIONS" | "PROPFIND" | "POST" | "PUT" | "MKCOL" | "DELETE" => {
             reqwest::Method::from_bytes(upper.as_bytes()).map_err(|e| e.to_string())
         }
         _ => Err(format!("METHOD_NOT_ALLOWED: 허용되지 않은 HTTP 메서드입니다: {upper}")),
+    }
+}
+
+/// `DELETE` exists only so WebDAV sync can remove a book file deleted on every device. It is
+/// refused for anything but `<...>/sync-v2/books/<sha256>.<txt|epub>`.
+fn check_delete_target(method: &reqwest::Method, url: &Url) -> Result<(), String> {
+    if method != reqwest::Method::DELETE {
+        return Ok(());
+    }
+    let segments: Vec<&str> = url.path_segments().map(|s| s.collect()).unwrap_or_default();
+    let n = segments.len();
+    let is_book_file = n >= 3
+        && segments[n - 3] == "sync-v2"
+        && segments[n - 2] == "books"
+        && segments[n - 1]
+            .rsplit_once('.')
+            .map(|(hash, ext)| {
+                hash.len() == 64
+                    && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    && (ext == "txt" || ext == "epub")
+            })
+            .unwrap_or(false);
+    if is_book_file && url.query().is_none() {
+        Ok(())
+    } else {
+        Err("METHOD_NOT_ALLOWED: DELETE는 동기화 폴더의 책 파일에만 허용됩니다.".into())
     }
 }
 
@@ -1633,6 +1659,7 @@ pub fn encode_fetch_response(meta: &SafeRemoteFetchResponse, body: &[u8]) -> Res
 async fn safe_remote_fetch(request: SafeRemoteFetchRequest) -> Result<tauri::ipc::Response, String> {
     let mut method = is_allowed_method(&request.method)?;
     let mut current_url = validate_url_syntax(&request.url)?;
+    check_delete_target(&method, &current_url)?;
     let allow_private_nas = request.allow_private_nas.unwrap_or(false);
     let allow_self_signed = request.allow_self_signed_tls.unwrap_or(false);
     let forbid_plaintext_public = request.forbid_plaintext_public.unwrap_or(false);
@@ -1781,6 +1808,9 @@ async fn safe_remote_fetch(request: SafeRemoteFetchRequest) -> Result<tauri::ipc
         if status.is_redirection() {
             if hop >= MAX_REDIRECTS {
                 return Err("TOO_MANY_REDIRECTS: 리다이렉트 횟수(5회)를 초과했습니다.".into());
+            }
+            if method == reqwest::Method::DELETE {
+                return Err("INVALID_REDIRECT: DELETE 요청은 리다이렉트를 따라가지 않습니다.".into());
             }
             let location = response
                 .headers()
@@ -2005,7 +2035,23 @@ mod tests {
         // WebDAV sync writes its device document and creates its folder.
         assert!(is_allowed_method("PUT").is_ok());
         assert!(is_allowed_method("mkcol").is_ok());
-        assert!(is_allowed_method("DELETE").is_err());
+        // DELETE passes the method list but only for a sync book file (see check_delete_target).
+        assert!(is_allowed_method("DELETE").is_ok());
+        let del = reqwest::Method::DELETE;
+        let book = format!("https://nas.example/dav/home/easyviewer/sync-v2/books/{}.txt", "a".repeat(64));
+        assert!(check_delete_target(&del, &Url::parse(&book).unwrap()).is_ok());
+        for bad in [
+            "https://nas.example/dav/home/easyviewer/sync-v2/devices/dev-1.json".to_string(),
+            "https://nas.example/dav/home/easyviewer/books.txt".to_string(),
+            format!("https://nas.example/dav/sync-v2/books/{}.exe", "a".repeat(64)),
+            format!("https://nas.example/dav/sync-v2/books/{}.txt", "A".repeat(64)),
+            format!("https://nas.example/dav/sync-v2/books/{}.txt?x=1", "a".repeat(64)),
+            "https://nas.example/dav/sync-v2/books/".to_string(),
+        ] {
+            assert!(check_delete_target(&del, &Url::parse(&bad).unwrap()).is_err(), "{bad}");
+        }
+        // Other methods are not affected by the DELETE path rule.
+        assert!(check_delete_target(&reqwest::Method::GET, &Url::parse("https://nas.example/any").unwrap()).is_ok());
         assert!(is_allowed_method("TRACE").is_err());
         assert!(is_allowed_method("CONNECT").is_err());
         // Only PUT (book upload) gets the larger body limit.

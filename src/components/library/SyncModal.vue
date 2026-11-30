@@ -19,12 +19,12 @@ import {
   Check,
   HardDrive,
   Smartphone,
-  BookOpen,
   Pencil,
   Unlink,
   Eye,
   EyeOff,
-  ChevronRight
+  ChevronRight,
+  Trash2
 } from 'lucide-vue-next'
 
 const props = defineProps<{
@@ -249,23 +249,62 @@ const selectedKeys = ref<string[]>([])
 const downloadProgress = ref<{ done: number; total: number } | null>(null)
 
 const downloadableBooks = computed(() => bookStore.remoteOnlyBooks.filter((item) => item.fileOnServer))
+/** Ticked books whose file is on the server (only these can be downloaded). */
+const selectedDownloadable = computed(() =>
+  downloadableBooks.value.filter((item) => selectedKeys.value.includes(item.info.syncKey))
+)
 const allSelected = computed(
   () =>
-    downloadableBooks.value.length > 0 &&
-    downloadableBooks.value.every((item) => selectedKeys.value.includes(item.info.syncKey))
+    bookStore.remoteOnlyBooks.length > 0 &&
+    bookStore.remoteOnlyBooks.every((item) => selectedKeys.value.includes(item.info.syncKey))
 )
+const confirmDeleteEverywhere = ref(false)
+const isDeletingEverywhere = ref(false)
 
 // Drop ticks for books that left the list (downloaded, or gone after a sync).
 watch(
   () => bookStore.remoteOnlyBooks,
   (list) => {
-    const available = new Set(list.filter((i) => i.fileOnServer).map((i) => i.info.syncKey))
+    const available = new Set(list.map((i) => i.info.syncKey))
     selectedKeys.value = selectedKeys.value.filter((key) => available.has(key))
   }
 )
 
 function toggleSelectAll() {
-  selectedKeys.value = allSelected.value ? [] : downloadableBooks.value.map((item) => item.info.syncKey)
+  selectedKeys.value = allSelected.value ? [] : bookStore.remoteOnlyBooks.map((item) => item.info.syncKey)
+  confirmDeleteEverywhere.value = false
+}
+
+// Changing the selection cancels a half-confirmed delete.
+watch(selectedKeys, () => {
+  confirmDeleteEverywhere.value = false
+})
+
+/**
+ * Deletes the ticked books on every device (two presses): other devices remove them from their
+ * library on their next sync, and their files are deleted from the sync folder on the server.
+ */
+async function handleDeleteSelectedEverywhere() {
+  if (selectedKeys.value.length === 0 || isDeletingEverywhere.value) return
+  if (!confirmDeleteEverywhere.value) {
+    confirmDeleteEverywhere.value = true
+    return
+  }
+  confirmDeleteEverywhere.value = false
+  remoteDownloadMsg.value = ''
+  remoteDownloadError.value = ''
+  const keys = [...selectedKeys.value]
+  isDeletingEverywhere.value = true
+  try {
+    await bookStore.deleteRemoteBooksEverywhere(keys)
+    remoteDownloadMsg.value =
+      `${keys.length}권을 모든 기기에서 삭제하도록 기록했습니다. ` +
+      '다른 기기의 서재와 서버의 책 파일에서는 다음 동기화 때 삭제됩니다.'
+  } catch (err: unknown) {
+    remoteDownloadError.value = err instanceof Error ? err.message : '삭제하지 못했습니다.'
+  } finally {
+    isDeletingEverywhere.value = false
+  }
 }
 
 function describeDownloadError(err: unknown): string {
@@ -314,8 +353,7 @@ async function downloadBooks(keys: string[]) {
 
 function handleDownloadSelected() {
   // Keep the list order, not the order the boxes were ticked in.
-  const order = downloadableBooks.value.map((i) => i.info.syncKey)
-  void downloadBooks(order.filter((key) => selectedKeys.value.includes(key)))
+  void downloadBooks(selectedDownloadable.value.map((i) => i.info.syncKey))
 }
 
 // Snapshot messages are shown next to the snapshot section, not at the top of the screen.
@@ -557,7 +595,7 @@ async function handleImportJson() {
                     :type="showPassword ? 'text' : 'password'"
                     autocomplete="new-password"
                     :placeholder="syncAccount && hasStoredPassword ? '바꾸지 않으려면 비워 두기' : ''"
-                    class="w-full pl-3 pr-9 py-2.5 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500 select-text"
+                    class="ev-no-native-reveal w-full pl-3 pr-9 py-2.5 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500 select-text"
                     :style="{ borderColor: 'var(--ev-border)' }"
                   />
                   <button
@@ -681,15 +719,10 @@ async function handleImportJson() {
               <span>지금 동기화</span>
             </button>
           </div>
+          <!-- Background auto-sync errors are not repeated here: opening this screen syncs again and
+               shows the current error in the banner below. -->
           <p v-if="bookStore.lastSyncTime" class="text-[11px] opacity-60">
             마지막 동기화: {{ formatTime(bookStore.lastSyncTime) }}
-          </p>
-          <p
-            v-if="bookStore.lastSyncError"
-            data-testid="sync-auto-error"
-            class="text-[11px] text-rose-500 leading-relaxed"
-          >
-            자동 동기화 실패: {{ bookStore.lastSyncError }}
           </p>
 
 
@@ -772,12 +805,10 @@ async function handleImportJson() {
             <h3 class="text-xs font-semibold opacity-80 mb-1">다른 기기에서 읽는 중 (이 기기에 없는 책)</h3>
             <p class="text-[11px] opacity-60 mb-2 leading-relaxed">
               받을 책을 골라 "선택한 책 받기"를 누르면 서재에 추가되고, 다른 기기에서 읽던 위치부터 바로
-              이어 읽습니다.
+              이어 읽습니다. 필요 없는 책(예: 편수가 적은 옛 버전)은 "모든 기기에서 삭제"로 한 번에 지울 수
+              있습니다.
             </p>
-            <div
-              v-if="downloadableBooks.length > 0"
-              class="flex flex-wrap items-center justify-between gap-2 mb-2"
-            >
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
               <label class="flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
                 <input
                   type="checkbox"
@@ -787,12 +818,31 @@ async function handleImportJson() {
                   :disabled="downloadProgress !== null"
                   @change="toggleSelectAll"
                 />
-                <span>전체 선택 ({{ downloadableBooks.length }}권)</span>
+                <span>전체 선택 ({{ bookStore.remoteOnlyBooks.length }}권)</span>
               </label>
+              <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="remote-book-delete-everywhere"
+                :disabled="selectedKeys.length === 0 || downloadProgress !== null || isDeletingEverywhere"
+                class="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold disabled:opacity-50 transition-colors"
+                :class="confirmDeleteEverywhere ? 'border-rose-500 bg-rose-500 text-white' : 'hover:border-rose-500'"
+                :style="confirmDeleteEverywhere ? undefined : { borderColor: 'var(--ev-border)' }"
+                @click="handleDeleteSelectedEverywhere"
+              >
+                <Trash2 class="w-3.5 h-3.5" />
+                <span>
+                  {{
+                    confirmDeleteEverywhere
+                      ? `한 번 더 누르면 ${selectedKeys.length}권 삭제`
+                      : `모든 기기에서 삭제 (${selectedKeys.length})`
+                  }}
+                </span>
+              </button>
               <button
                 type="button"
                 data-testid="remote-book-download-selected"
-                :disabled="selectedKeys.length === 0 || downloadProgress !== null"
+                :disabled="selectedDownloadable.length === 0 || downloadProgress !== null"
                 class="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
                 @click="handleDownloadSelected"
               >
@@ -802,11 +852,16 @@ async function handleImportJson() {
                   {{
                     downloadProgress
                       ? `받는 중 ${downloadProgress.done + 1}/${downloadProgress.total}`
-                      : `선택한 ${selectedKeys.length}권 받기`
+                      : `선택한 ${selectedDownloadable.length}권 받기`
                   }}
                 </span>
               </button>
+              </div>
             </div>
+            <p v-if="confirmDeleteEverywhere" class="mb-2 text-[11px] text-rose-500 leading-relaxed">
+              선택한 책이 이 책을 가진 모든 기기의 서재에서 다음 동기화 때 삭제되고, 동기화 서버(NAS)의 책
+              파일도 삭제됩니다. 되돌릴 수 없습니다.
+            </p>
             <ul class="space-y-2" data-testid="sync-remote-only-list">
               <li
                 v-for="item in bookStore.remoteOnlyBooks"
@@ -815,11 +870,9 @@ async function handleImportJson() {
                 :style="{ borderColor: 'var(--ev-border)' }"
               >
                 <label
-                  class="flex items-start gap-2"
-                  :class="item.fileOnServer ? 'cursor-pointer' : ''"
+                  class="flex items-start gap-2 cursor-pointer"
                 >
                 <input
-                  v-if="item.fileOnServer"
                   v-model="selectedKeys"
                   type="checkbox"
                   data-testid="remote-book-select"
@@ -827,7 +880,6 @@ async function handleImportJson() {
                   :disabled="downloadProgress !== null"
                   class="w-4 h-4 shrink-0 mt-0.5 accent-indigo-600"
                 />
-                <BookOpen v-else class="w-4 h-4 shrink-0 mt-0.5 opacity-70" />
                 <div class="min-w-0 flex-1">
                   <div class="font-semibold truncate">{{ item.info.title }}</div>
                   <div class="opacity-60 truncate">

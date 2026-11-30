@@ -3,7 +3,22 @@ import dns from 'node:dns'
 import http from 'node:http'
 import https from 'node:https'
 
-const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'PROPFIND', 'POST', 'PUT', 'MKCOL'])
+const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'PROPFIND', 'POST', 'PUT', 'MKCOL', 'DELETE'])
+
+/**
+ * `DELETE` exists only so WebDAV sync can remove a book file deleted on every device: it is refused
+ * for anything but `<...>/sync-v2/books/<sha256>.<txt|epub>` (no query string).
+ */
+export function isAllowedDeleteTarget(rawUrl) {
+  let url
+  try {
+    url = new URL(rawUrl)
+  } catch {
+    return false
+  }
+  if (url.search) return false
+  return /\/sync-v2\/books\/[0-9a-f]{64}\.(?:txt|epub)$/.test(url.pathname)
+}
 const DEFAULT_MAX_REQUEST_BODY_BYTES = 1024 * 1024
 /** `PUT` may carry a whole book file (WebDAV sync uploads books so other devices can fetch them). */
 const MAX_UPLOAD_BODY_BYTES = 64 * 1024 * 1024
@@ -391,6 +406,15 @@ export function createRemoteProxyHandler({
       sendJsonError(res, 405, `허용되지 않은 HTTP 메서드입니다: ${overrideMethod}`, 'METHOD_NOT_ALLOWED')
       return
     }
+    // The browser itself only ever sends GET/POST to the proxy; DELETE comes as x-target-method.
+    if (reqMethod === 'DELETE') {
+      sendJsonError(res, 405, '허용되지 않은 HTTP 메서드입니다: DELETE', 'METHOD_NOT_ALLOWED')
+      return
+    }
+    if (overrideMethod === 'DELETE' && !isAllowedDeleteTarget(String(req.headers['x-target-url'] || ''))) {
+      sendJsonError(res, 405, 'DELETE는 동기화 폴더의 책 파일에만 허용됩니다.', 'METHOD_NOT_ALLOWED')
+      return
+    }
 
     const rawTargetUrl = req.headers['x-target-url']
     if (typeof rawTargetUrl !== 'string' || !rawTargetUrl.trim()) {
@@ -558,6 +582,11 @@ export function createRemoteProxyHandler({
           } catch {
             proxyRes.resume()
             failAndFinish(502, '잘못된 리다이렉트 Location입니다.', 'INVALID_REDIRECT')
+            return
+          }
+          if (method === 'DELETE') {
+            proxyRes.resume()
+            failAndFinish(502, 'DELETE 요청은 리다이렉트를 따라가지 않습니다.', 'INVALID_REDIRECT')
             return
           }
           const nextMethod = statusCode === 303 ? 'GET' : method

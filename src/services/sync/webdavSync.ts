@@ -10,6 +10,7 @@ import type {
 import { platformStorage } from '@/services/storage/platformAdapter'
 import {
   createWebDavCollection,
+  deleteWebDavFile,
   ensureWebDavCollections,
   getWebDavBinary,
   getWebDavJson,
@@ -62,6 +63,8 @@ export interface LocalSyncState {
   positions: Record<string, ReadingLocation>
   bookmarks: Record<string, BookmarkItem[]>
   tombstones: BookmarkTombstones
+  /** syncKey → time this device (or one it heard from) deleted the book on every device. */
+  deletedBooks?: Record<string, number>
 }
 
 export interface MergedSyncState {
@@ -71,6 +74,8 @@ export interface MergedSyncState {
   tombstones: Record<string, Record<string, number>>
   /** deviceId → label, for "read on <device>" hints. */
   deviceLabels: Record<string, string>
+  /** syncKey → newest "deleted on every device" time. */
+  deletedBooks: Record<string, number>
 }
 
 export interface AppliedSyncState {
@@ -80,6 +85,10 @@ export interface AppliedSyncState {
   /** Local books whose reading position was replaced by a newer one from another device. */
   updatedCount: number
   remoteOnly: RemoteBookState[]
+  /** Local books deleted on every device (by another device): remove them from this library. */
+  removedBookIds: string[]
+  /** All known "deleted on every device" records, to keep and pass on. */
+  deletedBooks: Record<string, number>
 }
 
 interface CachedDeviceDoc {
@@ -111,6 +120,8 @@ export interface WebDavSyncResult extends AppliedSyncState {
   uploadedBytes: number
   /** Book files uploaded in this round. */
   bookFilesUploaded: number
+  /** Book files of books deleted on every device, removed from the server in this round. */
+  bookFilesDeleted: number
   /** Why uploading book files stopped, if it did (the reading data itself was synced). */
   bookUploadError?: string
   bookFiles: string[]
@@ -139,8 +150,10 @@ export function markServerFiles(remoteOnly: RemoteBookState[], bookFiles: Iterab
  */
 async function uploadMissingBookFiles(
   config: WebDavSyncConfig,
-  books: BookMeta[]
-): Promise<{ bookFiles: string[]; uploaded: number; error?: string }> {
+  books: BookMeta[],
+  /** syncKeys deleted on every device (no device has opened or re-added them since). */
+  deletedKeys: Set<string> = new Set()
+): Promise<{ bookFiles: string[]; uploaded: number; deletedFiles: number; error?: string }> {
   const dirUrl = bookFilesDirUrl(config.serverUrl, config.folder)
   let listing = await listWebDavFiles(dirUrl, config.auth, BOOK_FILE_NAME)
   if (listing === null) {
@@ -149,10 +162,30 @@ async function uploadMissingBookFiles(
   }
   const onServer = new Set(listing.map((entry) => entry.name))
   let uploaded = 0
-  if (!config.loadBookBinary) return { bookFiles: [...onServer], uploaded }
+  let deletedFiles = 0
+
+  // Files of books deleted on every device are removed from the server (any device may do it;
+  // deleting twice is harmless).
+  for (const name of [...onServer]) {
+    if (!deletedKeys.has(`sha256:${name.slice(0, 64)}`)) continue
+    try {
+      await deleteWebDavFile(joinWebDavUrl(dirUrl, [name]), config.auth)
+      onServer.delete(name)
+      deletedFiles++
+    } catch (err) {
+      return {
+        bookFiles: [...onServer],
+        uploaded,
+        deletedFiles,
+        error: `서버의 책 파일 삭제 실패: ${err instanceof Error ? err.message : String(err)}`
+      }
+    }
+  }
+  if (!config.loadBookBinary) return { bookFiles: [...onServer], uploaded, deletedFiles }
 
   for (const book of books) {
     if (!isSha256Hex(book.contentSha256)) continue
+    if (deletedKeys.has(bookSyncKey(book))) continue
     const name = bookFileName(book.contentSha256, book.format)
     if (onServer.has(name) || book.fileSize > MAX_BOOK_UPLOAD_BYTES) continue
     try {
@@ -170,11 +203,12 @@ async function uploadMissingBookFiles(
       return {
         bookFiles: [...onServer],
         uploaded,
-        error: `'${book.title}': ${err instanceof Error ? err.message : String(err)}`
+        deletedFiles,
+        error: `책 파일 올리기 실패: '${book.title}': ${err instanceof Error ? err.message : String(err)}`
       }
     }
   }
-  return { bookFiles: [...onServer], uploaded }
+  return { bookFiles: [...onServer], uploaded, deletedFiles }
 }
 
 /** Downloads a book file from `sync-v2/books/`; `null` when it is not on the server. */
@@ -212,6 +246,33 @@ function asRecord(value: unknown): Record<string, unknown> | null {
  */
 export function bookSyncKey(book: Pick<BookMeta, 'id' | 'contentSha256'>): string {
   return isSha256Hex(book.contentSha256) ? `sha256:${book.contentSha256}` : `id:${book.id}`
+}
+
+/** At most this many book deletion records are kept and shared (newest first). */
+const MAX_DELETED_BOOKS = 5_000
+
+/** Latest activity on a local book: a deletion older than this does not remove it. */
+export function localBookActivity(book: Pick<BookMeta, 'addedAt' | 'lastOpenedAt'>): number {
+  return Math.max(book.addedAt || 0, book.lastOpenedAt || 0)
+}
+
+/** Merges deletion records into `target` (newest time wins), dropping expired ones. */
+function mergeDeletedBooks(
+  target: Record<string, number>,
+  source: Record<string, number> | undefined,
+  cutoff: number
+): void {
+  for (const [key, at] of Object.entries(source || {})) {
+    if (!SYNC_KEY_PATTERN.test(key) || !Number.isFinite(at) || at < cutoff) continue
+    if ((target[key] ?? -Infinity) < at) target[key] = at
+  }
+}
+
+/** Keeps the newest `MAX_DELETED_BOOKS` records. */
+function capDeletedBooks(map: Record<string, number>): Record<string, number> {
+  const entries = Object.entries(map)
+  if (entries.length <= MAX_DELETED_BOOKS) return map
+  return Object.fromEntries(entries.sort((a, b) => b[1] - a[1]).slice(0, MAX_DELETED_BOOKS))
 }
 
 /** Only http(s) URLs without embedded credentials are shared with other devices. */
@@ -338,12 +399,16 @@ export function buildDeviceDocument(
   }
   const bookmarkLists: Record<string, BookmarkItem[][]> = {}
 
+  const deleted = state.deletedBooks || {}
   for (const book of state.books) {
     const key = bookSyncKey(book)
     const position = state.positions[book.id]
     const marks = state.bookmarks[book.id] || []
     const graves = state.tombstones[book.id]
-    if (!position && marks.length === 0 && !(graves && Object.keys(graves).length)) continue
+    // A book added again after it was deleted everywhere is listed even unread, so other devices
+    // see it is back and do not delete its file on the server.
+    const revived = deleted[key] !== undefined && localBookActivity(book) > deleted[key]
+    if (!position && marks.length === 0 && !(graves && Object.keys(graves).length) && !revived) continue
 
     const info = toBookInfo(book, key)
     const prevInfo = doc.books[key]
@@ -362,6 +427,10 @@ export function buildDeviceDocument(
     const merged = mergeBookmarkLists(bookmarkLists[key] || [], graves, key)
     if (merged.length) doc.bookmarks[key] = merged
   }
+
+  const deletions: Record<string, number> = {}
+  mergeDeletedBooks(deletions, deleted, cutoff)
+  if (Object.keys(deletions).length) doc.deletedBooks = capDeletedBooks(deletions)
 
   return trimDocument(doc, maxBytes)
 }
@@ -391,6 +460,12 @@ export function sanitizeDeviceDocument(raw: unknown): DeviceSyncDocument | null 
       ...(sourceUrl ? { sourceUrl } : {}),
       lastOpenedAt: finite(info.lastOpenedAt) ?? 0
     }
+  }
+
+  const deletedBooks: Record<string, number> = {}
+  for (const [key, value] of Object.entries(asRecord(rec.deletedBooks) || {})) {
+    const at = finite(value)
+    if (SYNC_KEY_PATTERN.test(key) && at !== undefined) deletedBooks[key] = at
   }
 
   const positions: Record<string, ReadingLocation> = {}
@@ -426,7 +501,8 @@ export function sanitizeDeviceDocument(raw: unknown): DeviceSyncDocument | null 
     books,
     positions,
     bookmarks,
-    bookmarkTombstones
+    bookmarkTombstones,
+    ...(Object.keys(deletedBooks).length ? { deletedBooks: capDeletedBooks(deletedBooks) } : {})
   }
 }
 
@@ -441,12 +517,14 @@ export function mergeDeviceDocuments(docs: DeviceSyncDocument[], now = Date.now(
     positions: {},
     bookmarks: {},
     tombstones: {},
-    deviceLabels: {}
+    deviceLabels: {},
+    deletedBooks: {}
   }
   const bookmarkLists: Record<string, BookmarkItem[][]> = {}
 
   for (const doc of docs) {
     merged.deviceLabels[doc.deviceId] = doc.deviceLabel
+    mergeDeletedBooks(merged.deletedBooks, doc.deletedBooks, cutoff)
     for (const [key, info] of Object.entries(doc.books)) {
       const prev = merged.books[key]
       if (!prev || info.lastOpenedAt > prev.lastOpenedAt) merged.books[key] = info
@@ -479,9 +557,19 @@ export function applyMergedState(state: LocalSyncState, merged: MergedSyncState)
   const tombstones: BookmarkTombstones = { ...state.tombstones }
   const localKeys = new Set<string>()
   let updatedCount = 0
+  const cutoff = Date.now() - TOMBSTONE_TTL_MS
+  const deletedBooks: Record<string, number> = {}
+  mergeDeletedBooks(deletedBooks, merged.deletedBooks, cutoff)
+  mergeDeletedBooks(deletedBooks, state.deletedBooks, cutoff)
+  const removedBookIds: string[] = []
 
   for (const book of state.books) {
     const key = bookSyncKey(book)
+    // Deleted on every device after this copy was last added or opened: it goes too.
+    if (deletedBooks[key] !== undefined && deletedBooks[key] >= localBookActivity(book)) {
+      removedBookIds.push(book.id)
+      continue
+    }
     localKeys.add(key)
 
     const remoteLoc = merged.positions[key]
@@ -505,6 +593,7 @@ export function applyMergedState(state: LocalSyncState, merged: MergedSyncState)
   const remoteOnly: RemoteBookState[] = []
   for (const [key, info] of Object.entries(merged.books)) {
     if (localKeys.has(key)) continue
+    if (deletedBooks[key] !== undefined && deletedBooks[key] >= info.lastOpenedAt) continue
     const location = merged.positions[key]
     remoteOnly.push({
       info,
@@ -518,7 +607,15 @@ export function applyMergedState(state: LocalSyncState, merged: MergedSyncState)
       Math.max(a.location?.updatedAt ?? 0, a.info.lastOpenedAt)
   )
 
-  return { positions, bookmarks, tombstones, updatedCount, remoteOnly }
+  return {
+    positions,
+    bookmarks,
+    tombstones,
+    updatedCount,
+    remoteOnly,
+    removedBookIds,
+    deletedBooks: capDeletedBooks(deletedBooks)
+  }
 }
 
 /**
@@ -629,13 +726,16 @@ export async function synchronizeWithWebDav(
   const remoteDocs = Object.values(docs).map((d) => d.doc)
   const merged = mergeDeviceDocuments([localDoc, ...remoteDocs], now)
   const applied = applyMergedState(state, merged)
+  const removedIds = new Set(applied.removedBookIds)
+  const keptBooks = state.books.filter((book) => !removedIds.has(book.id))
 
   const outgoing = buildDeviceDocument(
     {
-      books: state.books,
+      books: keptBooks,
       positions: applied.positions,
       bookmarks: applied.bookmarks,
-      tombstones: applied.tombstones
+      tombstones: applied.tombstones,
+      deletedBooks: applied.deletedBooks
     },
     deviceId,
     config.deviceLabel,
@@ -657,13 +757,22 @@ export async function synchronizeWithWebDav(
   ]
 
   // Book files go last: the reading data above is already safe if an upload fails or is cut off.
-  let books: { bookFiles: string[]; uploaded: number; error?: string }
+  // A deleted book's file stays only while some device still has it (opened or re-added after the
+  // deletion): that device lists it in its document, so it shows up in `merged.books` here.
+  const deletedKeys = new Set(
+    Object.entries(applied.deletedBooks)
+      .filter(([key, at]) => !merged.books[key] || merged.books[key].lastOpenedAt <= at)
+      .filter(([key]) => !keptBooks.some((book) => bookSyncKey(book) === key))
+      .map(([key]) => key)
+  )
+  let books: { bookFiles: string[]; uploaded: number; deletedFiles: number; error?: string }
   try {
-    books = await uploadMissingBookFiles({ ...config, folder }, state.books)
+    books = await uploadMissingBookFiles({ ...config, folder }, keptBooks, deletedKeys)
   } catch (err) {
     books = {
       bookFiles: previous?.target === target ? previous.bookFiles ?? [] : [],
       uploaded: 0,
+      deletedFiles: 0,
       error: err instanceof Error ? err.message : String(err)
     }
   }
@@ -682,6 +791,7 @@ export async function synchronizeWithWebDav(
     devices,
     uploadedBytes: new TextEncoder().encode(body).length,
     bookFilesUploaded: books.uploaded,
+    bookFilesDeleted: books.deletedFiles,
     ...(books.error ? { bookUploadError: books.error } : {}),
     bookFiles: books.bookFiles
   }

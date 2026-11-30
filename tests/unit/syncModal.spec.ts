@@ -110,6 +110,11 @@ describe('SyncModal WebDAV consent & error handling (T062)', () => {
     await settle()
     // Shown right after opening (the open-time sync), and again after pressing the button.
     expect(wrapper.find('[data-testid="sync-error-banner"]').text()).toContain('차단')
+    // A failed background auto-sync is not shown a second time above the banner.
+    bookStore.lastSyncError = '보안 정책에 의해 차단된 내부 네트워크 주소입니다.'
+    await settle()
+    expect(wrapper.find('[data-testid="sync-auto-error"]').exists()).toBe(false)
+    expect(wrapper.text().match(/차단된 내부 네트워크 주소/g)).toHaveLength(1)
 
     await wrapper.find('[data-testid="run-sync-btn"]').trigger('click')
     await settle()
@@ -271,8 +276,8 @@ describe('SyncModal books read on other devices', () => {
     const wrapper = mount(SyncModal, { props: { open: true } })
     await settle()
 
-    // Only books whose file is on the server can be ticked.
-    expect(wrapper.findAll('[data-testid="remote-book-select"]')).toHaveLength(2)
+    // Every book can be ticked (for deleting); only those with a file on the server are downloaded.
+    expect(wrapper.findAll('[data-testid="remote-book-select"]')).toHaveLength(3)
     const downloadBtn = wrapper.find('[data-testid="remote-book-download-selected"]')
     expect((downloadBtn.element as HTMLButtonElement).disabled).toBe(true)
 
@@ -286,5 +291,53 @@ describe('SyncModal books read on other devices', () => {
     expect(wrapper.find('[data-testid="remote-book-error"]').text()).toContain('둘째 책: 네트워크 오류')
     // The downloaded book left the list and its tick went with it; the failed one stays ticked.
     expect(wrapper.find('[data-testid="remote-book-download-selected"]').text()).toContain('선택한 1권 받기')
+  })
+})
+
+describe('SyncModal: delete books on every device', () => {
+  beforeEach(async () => {
+    setActivePinia(createPinia())
+    vi.restoreAllMocks()
+    await removeSyncWebDavPassword()
+  })
+
+  it('needs a second press, then records the deletion for the ticked books', async () => {
+    await useSyncAccount('https://nas.example.com/dav')
+    const bookStore = useBookStore()
+    const oldKey = `sha256:${'d'.repeat(64)}`
+    const keepKey = `sha256:${'e'.repeat(64)}`
+    vi.spyOn(bookStore, 'syncNow').mockImplementation(async () => {
+      bookStore.remoteOnlyBooks = [
+        {
+          info: { syncKey: oldKey, title: '소설 1-190', author: '', format: 'txt', fileSize: 10, lastOpenedAt: 1 },
+          bookmarkCount: 0,
+          fileOnServer: true
+        },
+        {
+          info: { syncKey: keepKey, title: '다른 책', author: '', format: 'txt', fileSize: 10, lastOpenedAt: 1 },
+          bookmarkCount: 0,
+          fileOnServer: false
+        }
+      ]
+      return { updatedCount: 0, message: 'ok' }
+    })
+    const deleteSpy = vi.spyOn(bookStore, 'deleteRemoteBooksEverywhere').mockResolvedValue()
+
+    const wrapper = mount(SyncModal, { props: { open: true } })
+    await settle()
+
+    const boxes = wrapper.findAll('[data-testid="remote-book-select"]')
+    await boxes[0].setValue(true)
+    const deleteBtn = wrapper.find('[data-testid="remote-book-delete-everywhere"]')
+    expect(deleteBtn.text()).toContain('모든 기기에서 삭제 (1)')
+
+    await deleteBtn.trigger('click')
+    expect(deleteSpy).not.toHaveBeenCalled()
+    expect(deleteBtn.text()).toContain('한 번 더 누르면 1권 삭제')
+
+    await deleteBtn.trigger('click')
+    await settle()
+    expect(deleteSpy).toHaveBeenCalledWith([oldKey])
+    expect(wrapper.find('[data-testid="remote-book-feedback"]').text()).toContain('모든 기기에서 삭제하도록 기록')
   })
 })

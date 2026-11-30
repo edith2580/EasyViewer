@@ -86,3 +86,12 @@ body {
 .epub-container {
   overflow-anchor: none;
 }
+
+/*
+ * Password fields that have their own show/hide toggle: hide the reveal (eye) and clear buttons
+ * Edge/WebView2 adds by itself on Windows, so only one eye icon shows.
+ */
+.ev-no-native-reveal::-ms-reveal,
+.ev-no-native-reveal::-ms-clear {
+  display: none;
+}

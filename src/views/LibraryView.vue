@@ -127,13 +127,36 @@ async function handleRemoveBook(book: BookMeta) {
       return
     }
   }
-  const fileDeleted = await bookStore.removeBook(book.id)
+  // With a sync server, the book (e.g. an old "1-190" edition) can go from every device at once.
+  let everywhere = false
+  if (bookStore.isSyncConfigured()) {
+    try {
+      everywhere = await platformDialog.confirmAction({
+        title: '다른 기기에서도 삭제',
+        message:
+          `'${book.title}'을(를) 동기화하는 다른 기기의 서재와 동기화 서버(NAS)의 책 파일에서도 삭제할까요?\n` +
+          '다른 기기에서는 다음 동기화 때 삭제됩니다.\n\n' +
+          '확인(모든 기기에서 삭제) / 취소(이 기기에서만 삭제)',
+        kind: 'warning',
+        confirmLabel: '모든 기기에서 삭제',
+        cancelLabel: '이 기기에서만'
+      })
+    } catch {
+      everywhere = false
+    }
+  }
+  const fileDeleted = everywhere
+    ? await bookStore.removeBookEverywhere(book.id)
+    : await bookStore.removeBook(book.id)
   if (isDesktop.value) {
+    const where = everywhere ? ' 다른 기기에서도 다음 동기화 때 삭제됩니다.' : ''
     showToast(
-      fileDeleted
+      (fileDeleted
         ? '서재에서 삭제하고 파일도 삭제했습니다.'
-        : '서재에서 삭제했습니다. 파일은 저장 폴더에 남아 있습니다.'
+        : '서재에서 삭제했습니다. 파일은 저장 폴더에 남아 있습니다.') + where
     )
+  } else if (everywhere) {
+    showToast('삭제했습니다. 다른 기기에서도 다음 동기화 때 삭제됩니다.')
   }
 }
 

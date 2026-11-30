@@ -136,6 +136,11 @@ export interface DeviceSyncDocument {
   bookmarks: Record<string, BookmarkItem[]>
   /** syncKey → bookmark locator → deletion time (ms). Stops deleted bookmarks from coming back. */
   bookmarkTombstones: Record<string, Record<string, number>>
+  /**
+   * syncKey → time (ms) the book was deleted "on every device". Devices whose copy was not opened
+   * or added after that time remove it from their library. Optional: older documents lack it.
+   */
+  deletedBooks?: Record<string, number>
 }
 
 /** A book another device is reading that is not in this device's library. */
