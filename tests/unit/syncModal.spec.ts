@@ -341,3 +341,38 @@ describe('SyncModal: delete books on every device', () => {
     expect(wrapper.find('[data-testid="remote-book-feedback"]').text()).toContain('모든 기기에서 삭제하도록 기록')
   })
 })
+
+describe('SyncModal: book read on another device, one line per fact', () => {
+  beforeEach(async () => {
+    setActivePinia(createPinia())
+    vi.restoreAllMocks()
+    await removeSyncWebDavPassword()
+  })
+
+  it('shows the title once, then [FORMAT] percent · chapter, without the file name', async () => {
+    await useSyncAccount('https://nas.example.com/dav')
+    const bookStore = useBookStore()
+    const key = `sha256:${'9'.repeat(64)}`
+    vi.spyOn(bookStore, 'syncNow').mockImplementation(async () => {
+      bookStore.remoteOnlyBooks = [
+        {
+          info: { syncKey: key, title: '소설 1-200', author: '', format: 'txt', fileSize: 10, fileName: '소설 1-200.txt', lastOpenedAt: 1 },
+          location: { bookId: key, locator: 'offset:1', percentage: 0.5, chapterTitle: '1화 시작', updatedAt: 1, deviceId: 'dev-a' },
+          deviceLabel: 'Android',
+          bookmarkCount: 2,
+          fileOnServer: true
+        }
+      ]
+      return { updatedCount: 0, message: 'ok' }
+    })
+
+    const wrapper = mount(SyncModal, { props: { open: true } })
+    await settle()
+
+    const list = wrapper.find('[data-testid="sync-remote-only-list"]')
+    expect(list.text()).not.toContain('소설 1-200.txt')
+    expect(wrapper.find('[data-testid="remote-book-progress"]').text().replace(/\s+/g, ' ')).toBe('[TXT] 0.5% · 1화 시작')
+    expect(list.text()).toContain('Android')
+    expect(list.text()).toContain('책갈피 2개')
+  })
+})

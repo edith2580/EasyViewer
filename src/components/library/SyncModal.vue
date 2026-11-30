@@ -882,15 +882,20 @@ async function handleImportJson() {
                 />
                 <div class="min-w-0 flex-1">
                   <div class="font-semibold truncate">{{ item.info.title }}</div>
-                  <div class="opacity-60 truncate">
-                    {{ item.info.fileName || item.info.author }} · {{ item.info.format.toUpperCase() }}
+                  <!-- [TXT] 63.5% · chapter (the file name repeated the title, so it is not shown) -->
+                  <div data-testid="remote-book-progress" class="mt-0.5 opacity-80 truncate">
+                    <span class="font-semibold">[{{ item.info.format.toUpperCase() }}]</span>
+                    <template v-if="item.location">
+                      {{ ` ${item.location.percentage}%` }}<template v-if="item.location.chapterTitle"> · {{ item.location.chapterTitle }}</template>
+                    </template>
                   </div>
-                  <div v-if="item.location" class="mt-0.5 opacity-80 truncate">
-                    {{ item.location.percentage }}%
-                    <template v-if="item.location.chapterTitle"> · {{ item.location.chapterTitle }}</template>
-                    · {{ item.deviceLabel || '다른 기기' }} {{ formatTime(item.location.updatedAt) }}
+                  <div v-if="item.location || item.bookmarkCount > 0" class="opacity-60 truncate">
+                    <template v-if="item.location">
+                      {{ item.deviceLabel || '다른 기기' }} {{ formatTime(item.location.updatedAt) }}
+                    </template>
+                    <template v-if="item.location && item.bookmarkCount > 0"> · </template>
+                    <template v-if="item.bookmarkCount > 0">책갈피 {{ item.bookmarkCount }}개</template>
                   </div>
-                  <div v-if="item.bookmarkCount > 0" class="opacity-60">책갈피 {{ item.bookmarkCount }}개</div>
                   <div
                     v-if="!item.fileOnServer"
                     data-testid="remote-book-no-file"
