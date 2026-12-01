@@ -111,19 +111,22 @@ export interface WebDavSyncConfig {
   folder: string
   auth: WebDavAuth
   deviceLabel: string
-  /** Reads a library book's file; when given, books missing on the server are uploaded. */
-  loadBookBinary?: (book: BookMeta) => Promise<ArrayBuffer | null>
+  /**
+   * `false` for a quick sync (reading data only): the books folder is not listed and no book file
+   * is uploaded or deleted. Default `true`.
+   */
+  syncBookFiles?: boolean
 }
 
 export interface WebDavSyncResult extends AppliedSyncState {
   devices: SyncDeviceSummary[]
   uploadedBytes: number
-  /** Book files uploaded in this round. */
-  bookFilesUploaded: number
-  /** Book files of books deleted on every device, removed from the server in this round. */
-  bookFilesDeleted: number
-  /** Why uploading book files stopped, if it did (the reading data itself was synced). */
-  bookUploadError?: string
+  /** Library books whose file is not on the server yet (for the transfer queue). */
+  uploadBookIds: string[]
+  /** Server book files of books deleted on every device (for the transfer queue). */
+  deleteFileNames: string[]
+  /** Why the books folder could not be checked, if it could not (the reading data was synced). */
+  bookFilesError?: string
   bookFiles: string[]
 }
 
@@ -145,15 +148,16 @@ export function markServerFiles(remoteOnly: RemoteBookState[], bookFiles: Iterab
 }
 
 /**
- * Uploads the library's book files that are not on the server yet. Stops at the first failure
- * (the same cause would usually fail the rest too); the reading data is already synced by then.
+ * Lists the books folder (creating it if missing) and works out the book-file chores without doing
+ * them: library books whose file is not on the server yet, and server files of books deleted on
+ * every device. The transfer queue carries them out one at a time.
  */
-async function uploadMissingBookFiles(
+async function inspectBookFiles(
   config: WebDavSyncConfig,
   books: BookMeta[],
   /** syncKeys deleted on every device (no device has opened or re-added them since). */
-  deletedKeys: Set<string> = new Set()
-): Promise<{ bookFiles: string[]; uploaded: number; deletedFiles: number; error?: string }> {
+  deletedKeys: Set<string>
+): Promise<{ bookFiles: string[]; uploadBookIds: string[]; deleteFileNames: string[] }> {
   const dirUrl = bookFilesDirUrl(config.serverUrl, config.folder)
   let listing = await listWebDavFiles(dirUrl, config.auth, BOOK_FILE_NAME)
   if (listing === null) {
@@ -161,54 +165,55 @@ async function uploadMissingBookFiles(
     listing = []
   }
   const onServer = new Set(listing.map((entry) => entry.name))
-  let uploaded = 0
-  let deletedFiles = 0
-
-  // Files of books deleted on every device are removed from the server (any device may do it;
-  // deleting twice is harmless).
-  for (const name of [...onServer]) {
-    if (!deletedKeys.has(`sha256:${name.slice(0, 64)}`)) continue
-    try {
-      await deleteWebDavFile(joinWebDavUrl(dirUrl, [name]), config.auth)
-      onServer.delete(name)
-      deletedFiles++
-    } catch (err) {
-      return {
-        bookFiles: [...onServer],
-        uploaded,
-        deletedFiles,
-        error: `서버의 책 파일 삭제 실패: ${err instanceof Error ? err.message : String(err)}`
-      }
-    }
-  }
-  if (!config.loadBookBinary) return { bookFiles: [...onServer], uploaded, deletedFiles }
-
+  const deleteFileNames = [...onServer].filter((name) => deletedKeys.has(`sha256:${name.slice(0, 64)}`))
+  const uploadBookIds: string[] = []
   for (const book of books) {
     if (!isSha256Hex(book.contentSha256)) continue
     if (deletedKeys.has(bookSyncKey(book))) continue
-    const name = bookFileName(book.contentSha256, book.format)
-    if (onServer.has(name) || book.fileSize > MAX_BOOK_UPLOAD_BYTES) continue
-    try {
-      const buffer = await config.loadBookBinary(book)
-      if (!buffer || buffer.byteLength === 0 || buffer.byteLength > MAX_BOOK_UPLOAD_BYTES) continue
-      await putWebDavBinary(
-        joinWebDavUrl(dirUrl, [name]),
-        new Uint8Array(buffer),
-        book.format === 'epub' ? 'application/epub+zip' : 'text/plain',
-        config.auth
-      )
-      onServer.add(name)
-      uploaded++
-    } catch (err) {
-      return {
-        bookFiles: [...onServer],
-        uploaded,
-        deletedFiles,
-        error: `책 파일 올리기 실패: '${book.title}': ${err instanceof Error ? err.message : String(err)}`
-      }
-    }
+    if (book.fileSize > MAX_BOOK_UPLOAD_BYTES) continue
+    if (!onServer.has(bookFileName(book.contentSha256, book.format))) uploadBookIds.push(book.id)
   }
-  return { bookFiles: [...onServer], uploaded, deletedFiles }
+  return { bookFiles: [...onServer], uploadBookIds, deleteFileNames }
+}
+
+/** Uploads one library book's file to `sync-v2/books/<sha256>.<format>` (overwriting it). */
+export async function uploadBookFile(
+  config: Pick<WebDavSyncConfig, 'serverUrl' | 'folder' | 'auth'>,
+  book: Pick<BookMeta, 'contentSha256' | 'format'>,
+  buffer: ArrayBuffer
+): Promise<string> {
+  if (!isSha256Hex(book.contentSha256)) throw new Error('책 파일 식별자(SHA-256)가 없습니다.')
+  if (buffer.byteLength === 0) throw new Error('책 파일이 비어 있습니다.')
+  if (buffer.byteLength > MAX_BOOK_UPLOAD_BYTES) throw new Error('64MB보다 큰 책은 올리지 않습니다.')
+  const name = bookFileName(book.contentSha256, book.format)
+  await putWebDavBinary(
+    joinWebDavUrl(bookFilesDirUrl(config.serverUrl, config.folder), [name]),
+    new Uint8Array(buffer),
+    book.format === 'epub' ? 'application/epub+zip' : 'text/plain',
+    config.auth
+  )
+  return name
+}
+
+/** Deletes one book file (`<sha256>.<format>`) from `sync-v2/books/`; already gone is fine. */
+export async function deleteBookFile(
+  config: Pick<WebDavSyncConfig, 'serverUrl' | 'folder' | 'auth'>,
+  name: string
+): Promise<void> {
+  if (!BOOK_FILE_NAME.test(name)) throw new Error('삭제할 책 파일 이름이 올바르지 않습니다.')
+  await deleteWebDavFile(joinWebDavUrl(bookFilesDirUrl(config.serverUrl, config.folder), [name]), config.auth)
+}
+
+/** Records a change to the server's book files in the sync cache (after a queued transfer). */
+export async function updateCachedBookFiles(change: { add?: string; remove?: string }): Promise<string[]> {
+  const cache = await loadWebDavSyncCache()
+  if (!cache) return []
+  const names = new Set(cache.bookFiles ?? [])
+  if (change.add) names.add(change.add)
+  if (change.remove) names.delete(change.remove)
+  const bookFiles = [...names]
+  await platformStorage.setItem<WebDavSyncCache>(WEBDAV_SYNC_CACHE_KEY, { ...cache, bookFiles })
+  return bookFiles
 }
 
 /** Downloads a book file from `sync-v2/books/`; `null` when it is not on the server. */
@@ -756,7 +761,8 @@ export async function synchronizeWithWebDav(
       .sort((a, b) => b.updatedAt - a.updatedAt)
   ]
 
-  // Book files go last: the reading data above is already safe if an upload fails or is cut off.
+  // Book files go last, and only as a to-do list: the transfer queue uploads and deletes them one at
+  // a time in the background, so a sync stays short and a failed upload does not fail the sync.
   // A deleted book's file stays only while some device still has it (opened or re-added after the
   // deletion): that device lists it in its document, so it shows up in `merged.books` here.
   const deletedKeys = new Set(
@@ -765,14 +771,18 @@ export async function synchronizeWithWebDav(
       .filter(([key]) => !keptBooks.some((book) => bookSyncKey(book) === key))
       .map(([key]) => key)
   )
-  let books: { bookFiles: string[]; uploaded: number; deletedFiles: number; error?: string }
+  const cachedBookFiles = previous?.target === target ? previous.bookFiles ?? [] : []
+  let books: { bookFiles: string[]; uploadBookIds: string[]; deleteFileNames: string[]; error?: string }
   try {
-    books = await uploadMissingBookFiles({ ...config, folder }, keptBooks, deletedKeys)
+    books =
+      config.syncBookFiles === false
+        ? { bookFiles: cachedBookFiles, uploadBookIds: [], deleteFileNames: [] }
+        : await inspectBookFiles({ ...config, folder }, keptBooks, deletedKeys)
   } catch (err) {
     books = {
-      bookFiles: previous?.target === target ? previous.bookFiles ?? [] : [],
-      uploaded: 0,
-      deletedFiles: 0,
+      bookFiles: cachedBookFiles,
+      uploadBookIds: [],
+      deleteFileNames: [],
       error: err instanceof Error ? err.message : String(err)
     }
   }
@@ -790,9 +800,9 @@ export async function synchronizeWithWebDav(
     remoteOnly: markServerFiles(applied.remoteOnly, books.bookFiles),
     devices,
     uploadedBytes: new TextEncoder().encode(body).length,
-    bookFilesUploaded: books.uploaded,
-    bookFilesDeleted: books.deletedFiles,
-    ...(books.error ? { bookUploadError: books.error } : {}),
+    uploadBookIds: books.uploadBookIds,
+    deleteFileNames: books.deleteFileNames,
+    ...(books.error ? { bookFilesError: `서버의 책 폴더 확인 실패: ${books.error}` } : {}),
     bookFiles: books.bookFiles
   }
 }

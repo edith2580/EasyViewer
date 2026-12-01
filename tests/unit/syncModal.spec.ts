@@ -251,7 +251,7 @@ describe('SyncModal books read on other devices', () => {
     expect(syncSpy).not.toHaveBeenCalled()
   })
 
-  it('downloads every selected book with one button, and keeps going after a failure', async () => {
+  it('queues every selected book with one button; the list shows each one waiting or downloading', async () => {
     await useSyncAccount('https://nas.example.com/dav')
     const bookStore = useBookStore()
     const keyA = `sha256:${'a'.repeat(64)}`
@@ -267,10 +267,16 @@ describe('SyncModal books read on other devices', () => {
       return { updatedCount: 0, message: 'ok' }
     })
     vi.spyOn(bookStore, 'refreshRemoteOnlyFromCache').mockResolvedValue()
-    const downloadSpy = vi.spyOn(bookStore, 'downloadSyncedBook').mockImplementation(async (key) => {
-      if (key === keyB) throw new Error('네트워크 오류')
-      bookStore.remoteOnlyBooks = bookStore.remoteOnlyBooks.filter((r) => r.info.syncKey !== key)
-      return { id: 'local-a', title: '첫 책', author: '', format: 'txt', fileSize: 10, addedAt: 1, lastOpenedAt: 1 }
+    const queueSpy = vi.spyOn(bookStore, 'queueDownloads').mockImplementation(async (keys) => {
+      // What the queue reports while it works: the first is downloading, the second waits.
+      bookStore.transfers = {
+        jobs: keys.map((key, i) => ({ id: `download:${key}`, kind: 'download' as const, key, title: i ? '둘째 책' : '첫 책', queuedAt: 1, attempts: 0 })),
+        current: { id: `download:${keys[0]}`, kind: 'download', key: keys[0], title: '첫 책', queuedAt: 1, attempts: 0 },
+        pausedUntil: 0,
+        lastError: '',
+        history: []
+      }
+      return keys.length
     })
 
     const wrapper = mount(SyncModal, { props: { open: true } })
@@ -286,11 +292,38 @@ describe('SyncModal books read on other devices', () => {
     await downloadBtn.trigger('click')
     await settle()
 
-    expect(downloadSpy.mock.calls.map((c) => c[0])).toEqual([keyA, keyB])
-    expect(wrapper.find('[data-testid="remote-book-feedback"]').text()).toContain('첫 책')
-    expect(wrapper.find('[data-testid="remote-book-error"]').text()).toContain('둘째 책: 네트워크 오류')
-    // The downloaded book left the list and its tick went with it; the failed one stays ticked.
-    expect(wrapper.find('[data-testid="remote-book-download-selected"]').text()).toContain('선택한 1권 받기')
+    // Queued in list order; nothing is downloaded by the screen itself.
+    expect(queueSpy).toHaveBeenCalledWith([keyA, keyB])
+    expect(wrapper.find('[data-testid="remote-book-feedback"]').text()).toContain('2권을 받기 대기열에 넣었습니다')
+    const badges = wrapper.findAll('[data-testid="remote-book-queued"]').map((b) => b.text())
+    expect(badges).toEqual(['받는 중', '받기 대기'])
+    // Queued books can no longer be ticked, so they are not queued twice.
+    expect(wrapper.find('[data-testid="remote-book-download-selected"]').text()).toContain('선택한 0권 받기')
+    // The transfer panel shows what runs now and what waits.
+    expect(wrapper.find('[data-testid="transfer-current"]').text()).toContain('받는 중: 첫 책')
+    expect(wrapper.find('[data-testid="transfer-waiting"]').text()).toContain('대기 1개')
+  })
+
+  it('shows a paused queue with its error and a button to retry now', async () => {
+    await useSyncAccount('https://nas.example.com/dav')
+    const bookStore = useBookStore()
+    vi.spyOn(bookStore, 'syncNow').mockResolvedValue({ updatedCount: 0, message: 'ok' })
+    const retrySpy = vi.spyOn(bookStore, 'retryTransfersNow').mockImplementation(() => {})
+    bookStore.transfers = {
+      jobs: [{ id: 'upload:k', kind: 'upload', key: 'k', title: '올릴 책', queuedAt: 1, attempts: 1, lastError: 'HTTP 500' }],
+      current: null,
+      pausedUntil: Date.now() + 60_000,
+      lastError: 'WebDAV 책 파일 올리기 실패 (HTTP 500)',
+      history: [{ kind: 'download', title: '받은 책', ok: true, message: '서재에 추가', at: Date.now() }]
+    }
+
+    const wrapper = mount(SyncModal, { props: { open: true } })
+    await settle()
+
+    expect(wrapper.find('[data-testid="transfer-paused"]').text()).toContain('HTTP 500')
+    expect(wrapper.find('[data-testid="transfer-history"]').text()).toContain('받은 책 — 서재에 추가')
+    await wrapper.find('[data-testid="transfer-retry"]').trigger('click')
+    expect(retrySpy).toHaveBeenCalled()
   })
 })
 

@@ -22,8 +22,13 @@ import {
   bookSyncKey,
   buildDeviceDocument,
   clearWebDavSyncCache,
+  bookFileName,
+  deleteBookFile,
   downloadBookFile,
   markServerFiles,
+  MAX_BOOK_UPLOAD_BYTES,
+  updateCachedBookFiles,
+  uploadBookFile,
   remoteBookSha256,
   mergeDeviceDocuments,
   sanitizeDeviceDocument,
@@ -42,6 +47,12 @@ import {
   setSyncWebDavPassword,
   type SyncWebDavAccountInput
 } from '@/services/sync/syncAccount'
+import {
+  PermanentTransferError,
+  TransferQueue,
+  type TransferJob,
+  type TransferQueueState
+} from '@/services/sync/transferQueue'
 import { extractEpubMetadata } from '@/engines/epub/epubEngine'
 import { createSampleEpubBook, createSampleTxtBook } from '@/services/sampleBooks'
 import { downloadRemoteBook, type DownloadProgress } from '@/services/network/downloadService'
@@ -60,6 +71,8 @@ const DELETE_FILE_ON_REMOVE_KEY = 'delete_file_on_remove_v1'
 const BOOKMARK_TOMBSTONES_KEY = 'bookmark_tombstones_v1'
 /** syncKey → time a book was deleted on every device (shared through WebDAV sync). */
 const BOOK_DELETIONS_KEY = 'book_deletions_v1'
+/** Book-file transfers waiting to run (WebDAV sync). */
+const TRANSFER_QUEUE_KEY = 'sync_transfer_queue_v1'
 
 /** Entries of `mine` that are newer than (or missing from) `theirs`. */
 function newerEntries(mine: Record<string, number>, theirs: Record<string, number>): Record<string, number> {
@@ -71,6 +84,11 @@ function newerEntries(mine: Record<string, number>, theirs: Record<string, numbe
 }
 /** Reading-position changes are batched: auto-sync runs this long after the last change. */
 export const AUTO_SYNC_DELAY_MS = 30_000
+/** A book opened within this time after a successful sync uses that sync's result. */
+export const OPEN_SYNC_COOLDOWN_MS = 2 * 60_000
+/** Automatic syncs pause after a failure: 30 s, then doubling up to 10 minutes. */
+export const SYNC_BACKOFF_BASE_MS = 30_000
+export const SYNC_BACKOFF_MAX_MS = 10 * 60_000
 
 const DEVICE_LABELS: Record<RuntimeOs, string> = {
   windows: 'Windows',
@@ -133,6 +151,8 @@ export const useBookStore = defineStore('books', () => {
   const syncDevices = ref<SyncDeviceSummary[]>([])
   /** syncKey → time the book was deleted on every device; passed on to other devices. */
   const bookDeletions = ref<Record<string, number>>({})
+  /** Background book-file transfers (uploads, downloads, server deletions), for display. */
+  const transfers = ref<TransferQueueState>({ jobs: [], current: null, pausedUntil: 0, lastError: '', history: [] })
   /**
    * Desktop app: also delete the book's file from the storage folder when it is removed from
    * the library. Off by default (the folder is user-visible and may hold the user's own files).
@@ -170,6 +190,8 @@ export const useBookStore = defineStore('books', () => {
 
     isInitialized.value = true
     await refreshRemoteOnlyFromCache()
+    await transferQueue.load()
+    transferQueue.kick()
   }
 
   async function persistAll() {
@@ -354,6 +376,7 @@ export const useBookStore = defineStore('books', () => {
     }
     await persistAll()
     if (remoteOnlyBooks.value.length) await refreshRemoteOnlyFromCache()
+    await queueUploads([meta])
     return meta
   }
 
@@ -398,6 +421,7 @@ export const useBookStore = defineStore('books', () => {
     if (deleteFile) await platformStorage.removeBookBinary(bookId, storedPath)
     await persistAll()
     await refreshRemoteOnlyFromCache()
+    await transferQueue.remove((job) => job.kind === 'upload' && job.bookId === bookId)
     return deleteFile
   }
 
@@ -569,6 +593,16 @@ export const useBookStore = defineStore('books', () => {
 
   type SyncOutcome = { updatedCount: number; message: string }
   let inflightSync: Promise<SyncOutcome> | null = null
+  /** Last successful sync (ms); a book opened soon after uses that result instead of syncing. */
+  let lastSyncSucceededAt = 0
+  /** Failures in a row; automatic syncs pause for a growing while after each one. */
+  let consecutiveSyncFailures = 0
+  let syncBackoffUntil = 0
+
+  /** Whether automatic syncs are pausing after recent failures (manual syncs always run). */
+  function isSyncBackingOff(): boolean {
+    return Date.now() < syncBackoffUntil
+  }
   let autoSyncTimer: ReturnType<typeof setTimeout> | null = null
   let startupSyncDone = false
   let deviceLabel: string | null = null
@@ -591,6 +625,8 @@ export const useBookStore = defineStore('books', () => {
   /** Background sync: never throws, failures land in `lastSyncError`. */
   async function runAutoSync(): Promise<boolean> {
     if (!isAutoSyncActive()) return false
+    // After failures, wait instead of hammering the server (or a network filter in the way).
+    if (isSyncBackingOff()) return false
     try {
       await syncNow()
       lastSyncError.value = ''
@@ -668,7 +704,7 @@ export const useBookStore = defineStore('books', () => {
     }
   }
 
-  async function runWebDavSync(): Promise<SyncOutcome> {
+  async function runWebDavSync(options: { syncBookFiles?: boolean } = {}): Promise<SyncOutcome> {
     const syncTarget = await resolveSyncTarget()
 
     await backfillContentHashes()
@@ -676,7 +712,7 @@ export const useBookStore = defineStore('books', () => {
       {
         ...syncTarget,
         deviceLabel: await resolveDeviceLabel(),
-        loadBookBinary: (book) => platformStorage.loadBookBinary(book.id, book.storedPath)
+        syncBookFiles: options.syncBookFiles !== false
       },
       {
         books: books.value,
@@ -711,9 +747,16 @@ export const useBookStore = defineStore('books', () => {
     const otherDevices = result.devices.length - 1
     const parts = [`다른 기기 ${otherDevices}대`, `${result.updatedCount}권 위치 갱신`]
     if (removedHere > 0) parts.push(`다른 기기에서 삭제한 책 ${removedHere}권 정리`)
-    if (result.bookFilesUploaded > 0) parts.push(`책 파일 ${result.bookFilesUploaded}개 올림`)
-    if (result.bookFilesDeleted > 0) parts.push(`서버의 책 파일 ${result.bookFilesDeleted}개 삭제`)
-    const uploadNote = result.bookUploadError ? ` · ${result.bookUploadError}` : ''
+    // Book files are not transferred here: they go to the background queue, one at a time.
+    const uploadsQueued = await queueUploads(
+      books.value.filter((book) => result.uploadBookIds.includes(book.id))
+    )
+    const deletesQueued = await transferQueue.enqueue(
+      result.deleteFileNames.map((name) => ({ kind: 'delete' as const, key: name, title: name }))
+    )
+    if (uploadsQueued > 0) parts.push(`책 파일 ${uploadsQueued}개 올리기 대기`)
+    if (deletesQueued > 0) parts.push(`서버의 책 파일 ${deletesQueued}개 삭제 대기`)
+    const uploadNote = result.bookFilesError ? ` · ${result.bookFilesError}` : ''
     return {
       updatedCount: result.updatedCount,
       message: `WebDAV 동기화 완료 (${parts.join(' · ')})${uploadNote}`
@@ -728,14 +771,14 @@ export const useBookStore = defineStore('books', () => {
     const item = remoteOnlyBooks.value.find((r) => r.info.syncKey === syncKey)
     const sha = item ? remoteBookSha256(item) : undefined
     if (!item || !sha) {
-      throw new Error('이 책은 서버에서 받을 수 없습니다. 동기화를 다시 해 주세요.')
+      throw new PermanentTransferError('이 책은 서버에서 받을 수 없습니다. 동기화를 다시 해 주세요.')
     }
     const buffer = await downloadBookFile(await resolveSyncTarget(), sha, item.info.format)
     if (!buffer) {
-      throw new Error('서버에 이 책 파일이 없습니다. 책을 읽던 기기에서 먼저 동기화해 주세요.')
+      throw new PermanentTransferError('서버에 이 책 파일이 없습니다. 책을 읽던 기기에서 먼저 동기화해 주세요.')
     }
     if ((await sha256Hex(buffer)) !== sha) {
-      throw new Error('받은 파일이 원래 책과 다릅니다(SHA-256 불일치). 서버의 파일을 확인해 주세요.')
+      throw new PermanentTransferError('받은 파일이 원래 책과 다릅니다(SHA-256 불일치). 서버의 파일을 확인해 주세요.')
     }
     const name = item.info.fileName || `${item.info.title}.${item.info.format}`
     const added = await addBookFromBuffer(buffer, name, item.info.format, item.info.sourceUrl)
@@ -743,8 +786,81 @@ export const useBookStore = defineStore('books', () => {
     return added
   }
 
+  // ---- Book-file transfer queue ----------------------------------------------------------------
+
+  /** Does one queued transfer; returns a short note for the history. */
+  async function runTransfer(job: TransferJob): Promise<string> {
+    if (job.kind === 'download') {
+      const book = await downloadSyncedBook(job.key)
+      const loc = positions.value[book.id]
+      return loc ? `서재에 추가 · ${loc.percentage}%부터 이어 읽기` : '서재에 추가'
+    }
+    const target = await resolveSyncTarget()
+    if (job.kind === 'delete') {
+      await deleteBookFile(target, job.key)
+      await updateCachedBookFiles({ remove: job.key })
+      await refreshRemoteOnlyFromCache()
+      return '서버에서 삭제'
+    }
+    const book = books.value.find((b) => b.id === job.bookId)
+    if (!book || !book.contentSha256) throw new PermanentTransferError('서재에 없는 책이라 올리지 않았습니다.')
+    if (bookDeletions.value[bookSyncKey(book)] !== undefined && bookDeletions.value[bookSyncKey(book)] >= Math.max(book.addedAt, book.lastOpenedAt)) {
+      throw new PermanentTransferError('모든 기기에서 삭제한 책이라 올리지 않았습니다.')
+    }
+    const name = bookFileName(book.contentSha256, book.format)
+    const cache = await loadWebDavSyncCache()
+    if (cache?.bookFiles?.includes(name)) return '이미 서버에 있음'
+    const buffer = await platformStorage.loadBookBinary(book.id, book.storedPath)
+    if (!buffer) throw new PermanentTransferError('책 파일을 읽을 수 없어 올리지 않았습니다.')
+    await uploadBookFile(target, book, buffer)
+    await updateCachedBookFiles({ add: name })
+    return '서버에 올림'
+  }
+
+  const transferQueue = new TransferQueue({
+    storageKey: TRANSFER_QUEUE_KEY,
+    run: runTransfer,
+    // Only with a sync server, after the library is loaded, and never alongside a sync.
+    canRun: () => isInitialized.value && isSyncConfigured() && !inflightSync,
+    onChange: (state) => {
+      transfers.value = state
+    }
+  })
+
+  /** Queues uploads of library books (only those that can be shared through the server). */
+  async function queueUploads(list: BookMeta[]): Promise<number> {
+    if (!isSyncConfigured()) return 0
+    // Files the server is known to have (e.g. a book just downloaded from it) are not queued.
+    const onServer = new Set((await loadWebDavSyncCache())?.bookFiles ?? [])
+    return transferQueue.enqueue(
+      list
+        .filter((book) => book.contentSha256 && book.fileSize <= MAX_BOOK_UPLOAD_BYTES)
+        .filter((book) => !onServer.has(bookFileName(book.contentSha256!, book.format)))
+        .map((book) => ({ kind: 'upload' as const, key: bookSyncKey(book), title: book.title, bookId: book.id }))
+    )
+  }
+
+  /** Queues downloads of books read on other devices (by syncKey); they run one at a time. */
+  async function queueDownloads(syncKeys: string[]): Promise<number> {
+    const titles = new Map(remoteOnlyBooks.value.map((r) => [r.info.syncKey, r.info.title]))
+    return transferQueue.enqueue(
+      syncKeys.map((key) => ({ kind: 'download' as const, key, title: titles.get(key) ?? key }))
+    )
+  }
+
+  /** Ends a pause after failures and continues the queue now ("지금 다시 시도"). */
+  function retryTransfersNow() {
+    transferQueue.resume()
+  }
+
+  /** Resolves when no transfer is queued or running (tests). */
+  function whenTransfersIdle(timeoutMs?: number) {
+    return transferQueue.whenIdle(timeoutMs)
+  }
+
   /** Forgets what the last sync saw (devices, books read elsewhere): used when the target changes. */
   async function resetSyncView(): Promise<void> {
+    await transferQueue.clear()
     await clearWebDavSyncCache()
     syncDevices.value = []
     remoteOnlyBooks.value = []
@@ -800,22 +916,62 @@ export const useBookStore = defineStore('books', () => {
    * Syncs with the sync WebDAV server. A call made while a sync is running joins that sync
    * instead of starting a second one.
    */
-  async function syncNow(): Promise<SyncOutcome> {
+  async function syncNow(options: { syncBookFiles?: boolean } = {}): Promise<SyncOutcome> {
     if (inflightSync) return inflightSync
     isSyncing.value = true
     inflightSync = (async () => {
       try {
-        const outcome = await runWebDavSync()
+        // One connection at a time: let a book-file transfer that is running finish first.
+        await transferQueue.waitForCurrent()
+        const outcome = await runWebDavSync(options)
         lastSyncTime.value = Date.now()
+        lastSyncSucceededAt = Date.now()
+        consecutiveSyncFailures = 0
+        syncBackoffUntil = 0
         lastSyncError.value = ''
         syncStatusMessage.value = outcome.message
+        // The server is reachable again: queued transfers need not wait out a pause.
+        transferQueue.resume()
         return outcome
+      } catch (err) {
+        consecutiveSyncFailures++
+        syncBackoffUntil =
+          Date.now() +
+          Math.min(SYNC_BACKOFF_BASE_MS * 2 ** (consecutiveSyncFailures - 1), SYNC_BACKOFF_MAX_MS)
+        throw err
       } finally {
         isSyncing.value = false
         inflightSync = null
       }
     })()
     return inflightSync
+  }
+
+  /**
+   * The quick sync when a book is opened, to offer another device's newer position. Skipped when a
+   * sync succeeded in the last `OPEN_SYNC_COOLDOWN_MS` (its result is used) or while automatic
+   * syncs pause after failures; it never uploads book files. Opening and closing books repeatedly
+   * therefore no longer opens a burst of connections. Never throws.
+   */
+  async function syncOnBookOpen(): Promise<'synced' | 'recent' | 'skipped' | 'failed'> {
+    if (!isAutoSyncActive()) return 'skipped'
+    if (inflightSync) {
+      try {
+        await inflightSync
+        return 'synced'
+      } catch {
+        return 'failed'
+      }
+    }
+    if (Date.now() - lastSyncSucceededAt < OPEN_SYNC_COOLDOWN_MS) return 'recent'
+    if (isSyncBackingOff()) return 'skipped'
+    try {
+      await syncNow({ syncBookFiles: false })
+      return 'synced'
+    } catch (err) {
+      lastSyncError.value = err instanceof Error ? err.message : String(err)
+      return 'failed'
+    }
   }
 
   /**
@@ -981,6 +1137,11 @@ export const useBookStore = defineStore('books', () => {
     flushAutoSync,
     autoSyncOnStartup,
     isAutoSyncActive,
+    syncOnBookOpen,
+    transfers,
+    queueDownloads,
+    retryTransfersNow,
+    whenTransfersIdle,
     saveSyncWebDavAccount,
     disconnectSyncWebDav,
     bookDeletions,

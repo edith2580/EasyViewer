@@ -833,11 +833,10 @@ async function handleQuickSync() {
 async function offerNewerRemotePosition() {
   const book = currentBook.value
   if (!book || loadError.value || !bookStore.isAutoSyncActive()) return
-  try {
-    await bookStore.syncNow()
-  } catch {
-    return // Auto-sync problems are shown in the sync screen, not over the page.
-  }
+  // Quick sync (or the result of one from the last couple of minutes); problems are shown in the
+  // sync screen, not over the page.
+  const state = await bookStore.syncOnBookOpen()
+  if (state !== 'synced' && state !== 'recent') return
   if (currentBook.value?.id !== book.id) return
   const offer = await bookStore.findNewerRemotePosition(
     book.id,

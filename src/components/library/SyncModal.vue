@@ -4,6 +4,7 @@ import { useBookStore } from '@/stores/useBookStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { DEFAULT_WEBDAV_SYNC_FOLDER, MAX_BOOK_UPLOAD_BYTES } from '@/services/sync/webdavSync'
 import { getSyncWebDavPassword } from '@/services/sync/syncAccount'
+import { transferKindLabel, type TransferKind } from '@/services/sync/transferQueue'
 import { getPlatformCapabilities } from '@/services/platform'
 import {
   describeTlsConsent,
@@ -241,12 +242,10 @@ async function handleRunSync() {
 
 // ---- Books read on other devices: download into this library ----------------------------------
 
-const downloadingKey = ref('')
 const remoteDownloadMsg = ref('')
 const remoteDownloadError = ref('')
 /** syncKeys ticked in the "read on other devices" list. */
 const selectedKeys = ref<string[]>([])
-const downloadProgress = ref<{ done: number; total: number } | null>(null)
 
 const downloadableBooks = computed(() => bookStore.remoteOnlyBooks.filter((item) => item.fileOnServer))
 /** Ticked books whose file is on the server (only these can be downloaded). */
@@ -307,53 +306,47 @@ async function handleDeleteSelectedEverywhere() {
   }
 }
 
-function describeDownloadError(err: unknown): string {
-  if (
-    err instanceof RemoteFetchConsentError &&
-    (err.code === 'PRIVATE_NETWORK_CONFIRM_REQUIRED' || err.code === 'SELF_SIGNED_TLS_CONFIRM_REQUIRED')
-  ) {
-    return '서버 연결 승인이 필요합니다. 위의 "지금 동기화"를 눌러 승인한 뒤 다시 받아 주세요.'
-  }
-  return err instanceof Error ? err.message : '책을 받지 못했습니다.'
-}
+/** syncKey → "waiting" / "running" for books whose download is queued. */
+const queuedDownloads = computed(() => {
+  const map = new Map<string, 'waiting' | 'running'>()
+  const t = bookStore.transfers
+  for (const job of t.jobs) if (job.kind === 'download') map.set(job.key, 'waiting')
+  if (t.current?.kind === 'download') map.set(t.current.key, 'running')
+  return map
+})
 
-/** Downloads the given books one after another; a failure does not stop the rest. */
-async function downloadBooks(keys: string[]) {
-  if (downloadProgress.value || keys.length === 0) return
+/** Queues the ticked books with a file on the server; the background queue downloads them in order. */
+async function handleDownloadSelected() {
   remoteDownloadMsg.value = ''
   remoteDownloadError.value = ''
-  const titles = new Map(bookStore.remoteOnlyBooks.map((i) => [i.info.syncKey, i.info.title]))
-  const added: string[] = []
-  const failed: string[] = []
-  downloadProgress.value = { done: 0, total: keys.length }
-  try {
-    for (const key of keys) {
-      downloadingKey.value = key
-      try {
-        const book = await bookStore.downloadSyncedBook(key)
-        const loc = bookStore.positions[book.id]
-        added.push(loc ? `${titles.get(key)} (${loc.percentage}%부터)` : `${titles.get(key)}`)
-      } catch (err: unknown) {
-        failed.push(`${titles.get(key) ?? key}: ${describeDownloadError(err)}`)
-      }
-      downloadProgress.value = { done: downloadProgress.value.done + 1, total: keys.length }
-    }
-  } finally {
-    downloadingKey.value = ''
-    downloadProgress.value = null
-  }
-  if (added.length) {
-    remoteDownloadMsg.value =
-      added.length === 1
-        ? `'${added[0]}'을(를) 서재에 추가했습니다. 이어 읽을 수 있습니다.`
-        : `${added.length}권을 서재에 추가했습니다: ${added.join(', ')}`
-  }
-  if (failed.length) remoteDownloadError.value = `받지 못한 책 ${failed.length}권 — ${failed.join(' / ')}`
+  // Keep the list order, not the order the boxes were ticked in.
+  const keys = selectedDownloadable.value
+    .map((i) => i.info.syncKey)
+    .filter((key) => !queuedDownloads.value.has(key))
+  if (keys.length === 0) return
+  const added = await bookStore.queueDownloads(keys)
+  selectedKeys.value = selectedKeys.value.filter((key) => !keys.includes(key))
+  remoteDownloadMsg.value =
+    `${added}권을 받기 대기열에 넣었습니다. 백그라운드에서 한 권씩 차례로 받아 서재에 추가합니다.`
 }
 
-function handleDownloadSelected() {
-  // Keep the list order, not the order the boxes were ticked in.
-  void downloadBooks(selectedDownloadable.value.map((i) => i.info.syncKey))
+// ---- Background transfer queue (status) --------------------------------------------------------
+
+const transferWaiting = computed(() => bookStore.transfers.jobs.filter((j) => j.id !== bookStore.transfers.current?.id))
+const showTransferPanel = computed(
+  () =>
+    bookStore.transfers.jobs.length > 0 ||
+    bookStore.transfers.current !== null ||
+    bookStore.transfers.history.length > 0
+)
+const transferPaused = computed(() => bookStore.transfers.pausedUntil > Date.now() && !bookStore.transfers.current)
+
+function transferVerb(kind: TransferKind): string {
+  return kind === 'upload' ? '올리는 중' : kind === 'download' ? '받는 중' : '서버에서 삭제하는 중'
+}
+
+function formatClock(ms: number): string {
+  return new Date(ms).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
 // Snapshot messages are shown next to the snapshot section, not at the top of the screen.
@@ -725,6 +718,51 @@ async function handleImportJson() {
             마지막 동기화: {{ formatTime(bookStore.lastSyncTime) }}
           </p>
 
+          <!-- Background book-file transfers (one at a time, in order) -->
+          <div
+            v-if="syncAccount && !showForm && showTransferPanel"
+            data-testid="transfer-panel"
+            class="p-3 rounded-xl border text-xs space-y-1.5"
+            :style="{ borderColor: 'var(--ev-border)' }"
+          >
+            <div class="font-semibold opacity-80">책 파일 전송 (백그라운드에서 한 개씩 차례로)</div>
+            <div v-if="bookStore.transfers.current" data-testid="transfer-current" class="flex items-center gap-1.5 min-w-0">
+              <RefreshCw class="w-3.5 h-3.5 shrink-0 animate-spin text-indigo-500" />
+              <span class="truncate">{{ transferVerb(bookStore.transfers.current.kind) }}: {{ bookStore.transfers.current.title }}</span>
+            </div>
+            <div v-if="transferWaiting.length > 0" data-testid="transfer-waiting" class="opacity-70">
+              대기 {{ transferWaiting.length }}개
+              <template v-if="transferWaiting.length <= 3">
+                — {{ transferWaiting.map((j) => `${j.title} (${transferKindLabel(j.kind)})`).join(', ') }}
+              </template>
+            </div>
+            <div
+              v-if="transferPaused"
+              data-testid="transfer-paused"
+              class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-amber-500/10 border border-amber-500/25"
+            >
+              <span class="leading-relaxed">
+                오류로 잠시 멈춤 — {{ formatClock(bookStore.transfers.pausedUntil) }}에 다시 시도합니다.
+                <span class="opacity-70">({{ bookStore.transfers.lastError }})</span>
+              </span>
+              <button
+                type="button"
+                data-testid="transfer-retry"
+                class="px-2.5 py-1 rounded-lg border text-[11px] font-semibold hover:border-indigo-500"
+                :style="{ borderColor: 'var(--ev-border)' }"
+                @click="bookStore.retryTransfersNow()"
+              >
+                지금 다시 시도
+              </button>
+            </div>
+            <ul v-if="bookStore.transfers.history.length > 0" data-testid="transfer-history" class="space-y-0.5 opacity-70">
+              <li v-for="event in bookStore.transfers.history.slice(0, 4)" :key="`${event.at}-${event.title}`" class="truncate">
+                <span :class="event.ok ? 'text-emerald-500' : 'text-rose-500'">{{ event.ok ? '✓' : '✕' }}</span>
+                {{ event.title }} — {{ event.message }}
+              </li>
+            </ul>
+          </div>
+
 
           <div
             v-if="pendingConsentPrompt"
@@ -815,7 +853,6 @@ async function handleImportJson() {
                   data-testid="remote-book-select-all"
                   class="w-4 h-4 accent-indigo-600"
                   :checked="allSelected"
-                  :disabled="downloadProgress !== null"
                   @change="toggleSelectAll"
                 />
                 <span>전체 선택 ({{ bookStore.remoteOnlyBooks.length }}권)</span>
@@ -824,7 +861,7 @@ async function handleImportJson() {
               <button
                 type="button"
                 data-testid="remote-book-delete-everywhere"
-                :disabled="selectedKeys.length === 0 || downloadProgress !== null || isDeletingEverywhere"
+                :disabled="selectedKeys.length === 0 || isDeletingEverywhere"
                 class="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold disabled:opacity-50 transition-colors"
                 :class="confirmDeleteEverywhere ? 'border-rose-500 bg-rose-500 text-white' : 'hover:border-rose-500'"
                 :style="confirmDeleteEverywhere ? undefined : { borderColor: 'var(--ev-border)' }"
@@ -842,19 +879,12 @@ async function handleImportJson() {
               <button
                 type="button"
                 data-testid="remote-book-download-selected"
-                :disabled="selectedDownloadable.length === 0 || downloadProgress !== null"
+                :disabled="selectedDownloadable.length === 0"
                 class="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
                 @click="handleDownloadSelected"
               >
-                <RefreshCw v-if="downloadProgress" class="w-3.5 h-3.5 animate-spin" />
-                <Download v-else class="w-3.5 h-3.5" />
-                <span>
-                  {{
-                    downloadProgress
-                      ? `받는 중 ${downloadProgress.done + 1}/${downloadProgress.total}`
-                      : `선택한 ${selectedDownloadable.length}권 받기`
-                  }}
-                </span>
+                <Download class="w-3.5 h-3.5" />
+                <span>선택한 {{ selectedDownloadable.length }}권 받기</span>
               </button>
               </div>
             </div>
@@ -877,7 +907,7 @@ async function handleImportJson() {
                   type="checkbox"
                   data-testid="remote-book-select"
                   :value="item.info.syncKey"
-                  :disabled="downloadProgress !== null"
+                  :disabled="queuedDownloads.has(item.info.syncKey)"
                   class="w-4 h-4 shrink-0 mt-0.5 accent-indigo-600"
                 />
                 <div class="min-w-0 flex-1">
@@ -908,11 +938,17 @@ async function handleImportJson() {
                     }}
                   </div>
                 </div>
-                <RefreshCw
-                  v-if="downloadingKey === item.info.syncKey"
-                  class="w-3.5 h-3.5 shrink-0 mt-0.5 animate-spin text-indigo-500"
-                  aria-label="받는 중"
-                />
+                <span
+                  v-if="queuedDownloads.has(item.info.syncKey)"
+                  data-testid="remote-book-queued"
+                  class="flex items-center gap-1 shrink-0 text-[11px] font-semibold text-indigo-500"
+                >
+                  <RefreshCw
+                    v-if="queuedDownloads.get(item.info.syncKey) === 'running'"
+                    class="w-3.5 h-3.5 animate-spin"
+                  />
+                  {{ queuedDownloads.get(item.info.syncKey) === 'running' ? '받는 중' : '받기 대기' }}
+                </span>
                 </label>
               </li>
             </ul>
