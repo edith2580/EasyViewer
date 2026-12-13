@@ -1,6 +1,6 @@
 # 변경 내역 (Changelog)
 
-## Unreleased
+## v0.4.0
 
 ### 새 기능
 - **다국어 지원 (JSON 언어 파일)**
