@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { currentLanguage, errorText, t } from '@/i18n'
 import {
   ArrowLeft,
   BookOpen,
@@ -58,7 +59,7 @@ async function handleCheckUpdate() {
     const info = await ensureAppInfo()
     updateResult.value = await checkLatestRelease(info)
   } catch (err) {
-    updateError.value = err instanceof Error ? err.message : String(err)
+    updateError.value = errorText(err)
   } finally {
     isCheckingUpdate.value = false
   }
@@ -73,17 +74,17 @@ async function handleApplyUpdate() {
   if (result.canAutoUpdate && result.matchedAsset) {
     isInstallingUpdate.value = true
     updateError.value = ''
-    installStatusMsg.value = `${result.matchedAsset.name} 다운로드 중...`
+    installStatusMsg.value = t('info.update.downloadingAsset', { name: result.matchedAsset.name })
     try {
       await installAutoUpdate(result.matchedAsset)
       installStatusMsg.value =
         info.os === 'windows' && info.installMode === 'portable'
-          ? '포터블 버전을 교체한 뒤 자동으로 다시 시작합니다...'
+          ? t('info.update.portableRestart')
           : info.os === 'windows'
-            ? '설치 프로그램을 실행했습니다. 잠시 후 앱이 종료되며 업데이트가 진행됩니다.'
-            : '업데이트 패키지를 열었습니다. 안내에 따라 설치를 완료해 주세요.'
+            ? t('info.update.installerLaunched')
+            : t('info.update.packageOpened')
     } catch (err) {
-      updateError.value = err instanceof Error ? err.message : String(err)
+      updateError.value = errorText(err)
       installStatusMsg.value = ''
     } finally {
       isInstallingUpdate.value = false
@@ -99,7 +100,7 @@ async function handleApplyUpdate() {
   try {
     await openExternalUrl(targetUrl)
   } catch (err) {
-    updateError.value = err instanceof Error ? err.message : String(err)
+    updateError.value = errorText(err)
   }
 }
 
@@ -107,7 +108,7 @@ async function handleOpenGitHub() {
   try {
     await openExternalUrl(GITHUB_REPO_URL)
   } catch (err) {
-    updateError.value = err instanceof Error ? err.message : String(err)
+    updateError.value = errorText(err)
   }
 }
 
@@ -116,7 +117,7 @@ async function handleOpenReleasePage() {
   try {
     await openExternalUrl(url)
   } catch (err) {
-    updateError.value = err instanceof Error ? err.message : String(err)
+    updateError.value = errorText(err)
   }
 }
 
@@ -124,7 +125,7 @@ function formatDate(iso: string): string {
   if (!iso) return ''
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ''
-  return d.toLocaleDateString('ko-KR', { year: 'numeric', month: 'short', day: 'numeric' })
+  return d.toLocaleDateString(currentLanguage.value, { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
 function formatSize(bytes: number): string {
@@ -170,8 +171,8 @@ watch(
           type="button"
           class="p-2 rounded-xl border flex items-center justify-center hover:border-indigo-500 active:scale-95 transition-all shrink-0"
           :style="{ borderColor: 'var(--ev-border)' }"
-          title="서재로 돌아가기"
-          aria-label="닫기"
+          :title="t('common.back')"
+          :aria-label="t('common.close')"
           @click="emit('close')"
         >
           <ArrowLeft class="w-4 h-4" />
@@ -193,7 +194,7 @@ watch(
             </span>
           </h2>
           <p class="text-[11px] opacity-65 truncate">
-            {{ appInfo?.description || '심플한 Text · EPUB 범용 문서 뷰어' }}
+            {{ t('info.description') }}
           </p>
         </div>
       </div>
@@ -202,7 +203,7 @@ watch(
         type="button"
         class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold hover:border-indigo-500 active:scale-95 transition-all shrink-0"
         :style="{ borderColor: 'var(--ev-border)' }"
-        title="GitHub 페이지 이동"
+        :title="t('info.githubTooltip')"
         @click="handleOpenGitHub"
       >
         <Github class="w-4 h-4 text-indigo-500" />
@@ -229,21 +230,21 @@ watch(
             borderColor: 'var(--ev-border)'
           }"
         >
-          <h3 class="text-xs font-bold uppercase tracking-wider opacity-80">앱 정보</h3>
+          <h3 class="text-xs font-bold uppercase tracking-wider opacity-80">{{ t('info.appInfo') }}</h3>
           <div class="grid grid-cols-2 gap-y-2 text-xs sm:text-sm">
-            <span class="opacity-60">버전</span>
+            <span class="opacity-60">{{ t('info.version') }}</span>
             <span class="font-mono font-semibold text-right">v{{ appInfo?.version || '...' }}</span>
-            <span class="opacity-60">실행 환경</span>
+            <span class="opacity-60">{{ t('info.runtime') }}</span>
             <span class="font-medium text-right">{{ appInfo?.osLabel || '-' }}</span>
-            <span class="opacity-60">자동 업데이트</span>
+            <span class="opacity-60">{{ t('info.autoUpdate') }}</span>
             <span class="font-medium text-right">
               <template v-if="appInfo?.supportsAutoUpdate && appInfo?.installMode === 'portable'">
-                지원됨 (포터블 자동 교체·재실행)
+                {{ t('info.autoUpdate.portable') }}
               </template>
               <template v-else-if="appInfo?.supportsAutoUpdate">
-                지원됨 (설치기 자동 실행)
+                {{ t('info.autoUpdate.installer') }}
               </template>
-              <template v-else>수동 다운로드 안내</template>
+              <template v-else>{{ t('info.autoUpdate.manual') }}</template>
             </span>
           </div>
 
@@ -258,7 +259,7 @@ watch(
               @click="handleOpenGitHub"
             >
               <Github class="w-4 h-4 text-indigo-500" />
-              <span>GitHub 저장소</span>
+              <span>{{ t('info.githubRepo') }}</span>
               <ExternalLink class="w-3 h-3 opacity-60" />
             </button>
             <button
@@ -267,7 +268,7 @@ watch(
               :style="{ borderColor: 'var(--ev-border)' }"
               @click="handleOpenReleasePage"
             >
-              <span>릴리즈 페이지</span>
+              <span>{{ t('info.releasePage') }}</span>
               <ExternalLink class="w-3 h-3 opacity-60" />
             </button>
           </div>
@@ -284,7 +285,7 @@ watch(
           <div class="flex items-center justify-between gap-2">
             <h3 class="text-xs font-bold uppercase tracking-wider opacity-80 flex items-center gap-1.5">
               <Sparkles class="w-3.5 h-3.5 text-indigo-500" />
-              <span>업데이트 정보</span>
+              <span>{{ t('info.update.title') }}</span>
             </h3>
             <button
               type="button"
@@ -294,13 +295,13 @@ watch(
               @click="handleCheckUpdate"
             >
               <RefreshCw class="w-3.5 h-3.5 text-indigo-500" :class="{ 'animate-spin': isCheckingUpdate }" />
-              <span>{{ isCheckingUpdate ? '확인 중...' : '업데이트 확인' }}</span>
+              <span>{{ isCheckingUpdate ? t('info.update.checking') : t('info.update.check') }}</span>
             </button>
           </div>
 
           <div v-if="isCheckingUpdate && !updateResult" class="flex items-center gap-2 text-xs opacity-70 py-1">
             <Loader2 class="w-4 h-4 animate-spin text-indigo-500" />
-            <span>GitHub 릴리즈에서 최신 버전을 확인하고 있습니다...</span>
+            <span>{{ t('info.update.checkingRelease') }}</span>
           </div>
 
           <div
@@ -315,7 +316,7 @@ watch(
             <div v-if="updateResult.hasUpdate" class="space-y-2.5">
               <div class="flex items-center justify-between gap-2">
                 <span class="text-xs sm:text-sm font-bold text-indigo-600 dark:text-indigo-400">
-                  새 버전 사용 가능: v{{ updateResult.currentVersion }} → {{ updateResult.tagName }}
+                  {{ t('info.update.available', { current: updateResult.currentVersion, latest: updateResult.tagName }) }}
                 </span>
                 <span v-if="updateResult.publishedAt" class="text-[11px] opacity-60 shrink-0">
                   {{ formatDate(updateResult.publishedAt) }}
@@ -342,17 +343,17 @@ watch(
                 >
                   <Loader2 v-if="isInstallingUpdate" class="w-3.5 h-3.5 animate-spin" />
                   <Download v-else class="w-3.5 h-3.5" />
-                  <span v-if="isInstallingUpdate">다운로드 중...</span>
+                  <span v-if="isInstallingUpdate">{{ t('info.update.downloading') }}</span>
                   <span v-else-if="updateResult.canAutoUpdate">
-                    지금 자동 업데이트
+                    {{ t('info.update.autoNow') }}
                     <template v-if="updateResult.matchedAsset?.size">
                       ({{ formatSize(updateResult.matchedAsset.size) }})
                     </template>
                   </span>
                   <span v-else-if="appInfo?.os === 'android' && updateResult.matchedAsset">
-                    APK 다운로드 ({{ formatSize(updateResult.matchedAsset.size) }})
+                    {{ t('info.update.apk', { size: formatSize(updateResult.matchedAsset.size) }) }}
                   </span>
-                  <span v-else>릴리즈 페이지에서 다운로드</span>
+                  <span v-else>{{ t('info.update.fromRelease') }}</span>
                 </button>
 
                 <button
@@ -361,7 +362,7 @@ watch(
                   :style="{ borderColor: 'var(--ev-border)' }"
                   @click="handleOpenReleasePage"
                 >
-                  <span>릴리즈 노트</span>
+                  <span>{{ t('info.update.notes') }}</span>
                   <ExternalLink class="w-3 h-3 opacity-70" />
                 </button>
               </div>
@@ -370,14 +371,14 @@ watch(
             <div v-else class="flex items-center justify-between gap-2 text-xs sm:text-sm">
               <div class="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-semibold">
                 <CheckCircle2 class="w-4 h-4 shrink-0" />
-                <span>최신 버전을 사용 중입니다 ({{ updateResult.tagName }})</span>
+                <span>{{ t('info.update.latest', { version: updateResult.tagName }) }}</span>
               </div>
               <button
                 type="button"
                 class="inline-flex items-center gap-1 text-xs opacity-70 hover:opacity-100 underline shrink-0"
                 @click="handleOpenReleasePage"
               >
-                <span>릴리즈 보기</span>
+                <span>{{ t('info.update.viewRelease') }}</span>
                 <ExternalLink class="w-3 h-3" />
               </button>
             </div>
@@ -394,7 +395,7 @@ watch(
         >
           <h3 class="text-xs font-bold uppercase tracking-wider opacity-80 flex items-center gap-1.5">
             <Package class="w-3.5 h-3.5 text-indigo-500" />
-            <span>사용한 오픈소스 라이브러리 ({{ USED_LIBRARIES.length }})</span>
+            <span>{{ t('info.libraries', { count: USED_LIBRARIES.length }) }}</span>
           </h3>
 
           <div class="space-y-3">
@@ -408,7 +409,7 @@ watch(
                 >
                   <div class="min-w-0">
                     <span class="font-semibold">{{ lib.name }}</span>
-                    <span class="text-[11px] opacity-60 ml-1.5">{{ lib.purpose }}</span>
+                    <span class="text-[11px] opacity-60 ml-1.5">{{ t(lib.purpose) }}</span>
                   </div>
                   <span class="text-[11px] font-mono opacity-60 shrink-0">
                     {{ lib.version }} · {{ lib.license }}
@@ -427,7 +428,7 @@ watch(
                 >
                   <div class="min-w-0">
                     <span class="font-semibold">{{ lib.name }}</span>
-                    <span class="text-[11px] opacity-60 ml-1.5">{{ lib.purpose }}</span>
+                    <span class="text-[11px] opacity-60 ml-1.5">{{ t(lib.purpose) }}</span>
                   </div>
                   <span class="text-[11px] font-mono opacity-60 shrink-0">
                     {{ lib.version }} · {{ lib.license }}

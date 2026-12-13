@@ -1,4 +1,5 @@
 import { platformCredential } from '@/services/platform/credentialService'
+import { t } from '@/i18n'
 
 /**
  * The WebDAV server used for sync is its own single account, separate from the WebDAV connections
@@ -25,22 +26,22 @@ export interface SyncWebDavAccountInput {
 export function normalizeSyncServerUrl(raw: string): string {
   const trimmed = raw.trim()
   if (!trimmed) {
-    throw new Error('WebDAV 서버 주소를 입력해 주세요.')
+    throw new Error(t('sync.form.urlRequired'))
   }
   let parsed: URL
   try {
     parsed = new URL(trimmed)
   } catch {
-    throw new Error('WebDAV 서버 주소 형식이 올바르지 않습니다. 예: https://nas.example.com/webdav')
+    throw new Error(t('sync.account.invalidUrl'))
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('WebDAV 서버 주소는 http:// 또는 https:// 로 시작해야 합니다.')
+    throw new Error(t('sync.account.httpOnly'))
   }
   if (parsed.username || parsed.password) {
-    throw new Error('주소에 아이디·비밀번호를 넣지 말고 아래 입력칸에 따로 입력해 주세요.')
+    throw new Error(t('sync.account.noCredentialsInUrl'))
   }
   if (parsed.search || parsed.hash) {
-    throw new Error('WebDAV 서버 주소에는 ? 또는 # 뒤의 값을 넣을 수 없습니다.')
+    throw new Error(t('sync.account.noQuery'))
   }
   return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '')
 }
@@ -51,7 +52,7 @@ export function normalizeSyncFolder(raw: string, fallback: string): string {
   if (segments.length === 0) return fallback
   // eslint-disable-next-line no-control-regex
   if (segments.some((seg) => seg === '.' || seg === '..' || /[\u0000-\u001f\u007f\\]/.test(seg))) {
-    throw new Error('동기화 폴더에 . 또는 .. 이나 제어 문자를 쓸 수 없습니다.')
+    throw new Error(t('sync.account.badFolder'))
   }
   return `/${segments.join('/')}`
 }

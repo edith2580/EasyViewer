@@ -1,5 +1,6 @@
 import { encodeBasicAuth } from '@/services/network/webdavService'
 import { remoteFetch } from '@/services/network/remoteFetch'
+import { t } from '@/i18n'
 
 /** Largest device sync document accepted from the server. */
 export const MAX_SYNC_DOCUMENT_BYTES = 16 * 1024 * 1024
@@ -34,17 +35,18 @@ function authHeaders(auth: WebDavAuth): Record<string, string> {
   return value ? { Authorization: value } : {}
 }
 
+/** `action` is the message id of what failed (e.g. `sync.action.list`). */
 function failForStatus(status: number, action: string): never {
   if (status === 401 || status === 403) {
     throw new WebDavSyncHttpError(
       status,
-      `WebDAV 인증 실패 (HTTP ${status}): 연결의 아이디·비밀번호와 폴더 권한을 확인해 주세요.`
+      t('sync.http.authFailed', { status })
     )
   }
   if (status === 507) {
-    throw new WebDavSyncHttpError(status, 'WebDAV 저장 공간이 부족합니다 (HTTP 507).')
+    throw new WebDavSyncHttpError(status, t('sync.http.noSpace'))
   }
-  throw new WebDavSyncHttpError(status, `WebDAV ${action} 실패 (HTTP ${status})`)
+  throw new WebDavSyncHttpError(status, t('sync.http.failed', { action: t(action), status }))
 }
 
 /**
@@ -59,7 +61,7 @@ export function joinWebDavUrl(serverUrl: string, segments: string[], isDirectory
       if (!seg) continue
       // eslint-disable-next-line no-control-regex
       if (seg === '.' || seg === '..' || /[\u0000-\u001f\u007f\\]/.test(seg)) {
-        throw new Error('WebDAV 동기화 폴더 경로에 허용되지 않는 문자가 있습니다.')
+        throw new Error(t('sync.http.badFolderPath'))
       }
       parts.push(encodeURIComponent(seg))
     }
@@ -88,22 +90,20 @@ async function collectionExists(url: string, auth: WebDavAuth): Promise<boolean>
   // 404 is the usual "not there". Synology (Apache) answers 405 for a path outside its shared
   // folders, and some servers 409 when a parent is missing: all mean "no such folder" here.
   if (res.status === 404 || res.status === 405 || res.status === 409) return false
-  failForStatus(res.status, '폴더 확인')
+  failForStatus(res.status, 'sync.action.checkFolder')
 }
 
 /** The folder cannot be created where the user pointed it (e.g. the root of a Synology NAS). */
 function folderCreateError(status: number, segments: string[], depth: number): never {
-  if (status === 401 || status === 403 || status === 507) failForStatus(status, '폴더 생성')
+  if (status === 401 || status === 403 || status === 507) failForStatus(status, 'sync.action.createFolder')
   const path = `/${segments.slice(0, depth).join('/')}`
   if (depth === 1) {
     throw new WebDavSyncHttpError(
       status,
-      `WebDAV 서버 최상위에 '${path}' 폴더를 만들 수 없습니다 (HTTP ${status}). ` +
-        'Synology 같은 NAS는 이미 있는 공유 폴더 안을 지정해야 합니다. ' +
-        '동기화 폴더를 예를 들어 /home/easyviewer 처럼 공유 폴더 아래 경로로 바꿔 주세요.'
+      t('sync.http.rootFolder', { path, status })
     )
   }
-  throw new WebDavSyncHttpError(status, `WebDAV 폴더 '${path}'를 만들지 못했습니다 (HTTP ${status}).`)
+  throw new WebDavSyncHttpError(status, t('sync.http.folderFailed', { path, status }))
 }
 
 /**
@@ -191,7 +191,7 @@ export async function listWebDavFiles(
     maxResponseBytes: 8 * 1024 * 1024
   })
   if (res.status === 404 || res.status === 405) return null
-  if (res.status !== 207 && !res.ok) failForStatus(res.status, '목록 조회')
+  if (res.status !== 207 && !res.ok) failForStatus(res.status, 'sync.action.list')
   return parseWebDavFileListing(await res.text(), namePattern)
 }
 
@@ -209,7 +209,7 @@ export async function createWebDavCollection(dirUrl: string, auth: WebDavAuth): 
     maxResponseBytes: 1024 * 1024
   })
   if (res.status === 201 || res.ok || res.status === 405) return
-  failForStatus(res.status, '폴더 생성')
+  failForStatus(res.status, 'sync.action.createFolder')
 }
 
 /** Book files can be large and the NAS may be far away: allow the longest request time. */
@@ -232,9 +232,9 @@ export async function putWebDavBinary(
   })
   if (res.status === 201 || res.status === 204 || res.ok) return
   if (res.status === 413) {
-    throw new WebDavSyncHttpError(413, 'WebDAV 서버가 파일이 너무 크다며 거부했습니다 (HTTP 413).')
+    throw new WebDavSyncHttpError(413, t('sync.http.tooLarge'))
   }
-  failForStatus(res.status, '책 파일 올리기')
+  failForStatus(res.status, 'sync.action.uploadBook')
 }
 
 /**
@@ -249,7 +249,7 @@ export async function deleteWebDavFile(fileUrl: string, auth: WebDavAuth): Promi
     maxResponseBytes: 1024 * 1024
   })
   if (res.status === 200 || res.status === 204 || res.status === 404 || res.ok) return
-  failForStatus(res.status, '책 파일 삭제')
+  failForStatus(res.status, 'sync.action.deleteBook')
 }
 
 /** GETs a binary file (a book); `null` when it does not exist. */
@@ -266,7 +266,7 @@ export async function getWebDavBinary(
     maxResponseBytes: maxBytes
   })
   if (res.status === 404) return null
-  if (!res.ok) failForStatus(res.status, '책 파일 받기')
+  if (!res.ok) failForStatus(res.status, 'sync.action.downloadBook')
   return res.arrayBuffer()
 }
 
@@ -279,7 +279,7 @@ export async function getWebDavJson(fileUrl: string, auth: WebDavAuth): Promise<
     maxResponseBytes: MAX_SYNC_DOCUMENT_BYTES
   })
   if (res.status === 404) return null
-  if (!res.ok) failForStatus(res.status, '파일 읽기')
+  if (!res.ok) failForStatus(res.status, 'sync.action.readFile')
   try {
     return JSON.parse(await res.text())
   } catch {
@@ -297,5 +297,5 @@ export async function putWebDavJson(fileUrl: string, jsonText: string, auth: Web
     maxResponseBytes: 1024 * 1024
   })
   if (res.status === 201 || res.status === 204 || res.ok) return
-  failForStatus(res.status, '파일 저장')
+  failForStatus(res.status, 'sync.action.saveFile')
 }

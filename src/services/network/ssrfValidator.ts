@@ -1,3 +1,4 @@
+import { t } from '@/i18n'
 export type IpClassification = 'blocked-high-risk' | 'private-network' | 'public'
 
 export interface ValidatedRemoteUrl {
@@ -151,27 +152,27 @@ export function classifyIpAddress(rawIp: string): IpClassification {
 export function validateRemoteUrlSyntax(rawUrl: string): ValidatedRemoteUrl {
   const trimmed = rawUrl.trim()
   if (!trimmed) {
-    throw new Error('원격 URL이 비어 있습니다.')
+    throw new Error(t('url.empty'))
   }
 
   let parsed: URL
   try {
     parsed = new URL(trimmed)
   } catch {
-    throw new Error('올바른 HTTP/HTTPS URL 형식이 아닙니다.')
+    throw new Error(t('url.invalid'))
   }
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`허용되지 않은 프로토콜입니다: ${parsed.protocol}`)
+    throw new Error(t('url.protocol', { protocol: parsed.protocol }))
   }
 
   if (parsed.username || parsed.password) {
-    throw new Error('URL에 내장된 자격 증명은 보안상 허용되지 않습니다.')
+    throw new Error(t('url.credentials'))
   }
 
   const normalizedHost = parsed.hostname.replace(/\.$/, '').toLowerCase()
   if (!normalizedHost) {
-    throw new Error('원격 URL에 유효한 호스트명이 없습니다.')
+    throw new Error(t('url.noHost'))
   }
 
   const port = parsed.port

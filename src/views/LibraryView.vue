@@ -16,6 +16,8 @@ import type { BookFormat, BookMeta } from '@/types'
 import NetworkDownloadModal from '@/components/library/NetworkDownloadModal.vue'
 import SyncModal from '@/components/library/SyncModal.vue'
 import AppInfoModal from '@/components/library/AppInfoModal.vue'
+import LanguageModal from '@/components/library/LanguageModal.vue'
+import { errorText, t } from '@/i18n'
 import {
   BookOpen,
   FileText,
@@ -30,6 +32,7 @@ import {
   Sparkles,
   FolderOpen,
   FolderCog,
+  Globe,
   RotateCcw,
   ArrowUp,
   ArrowDown,
@@ -62,6 +65,7 @@ function selectSort(key: BookSortKey) {
 const showDownloadModal = ref(false)
 const showSyncModal = ref(false)
 const showInfoModal = ref(false)
+const showLanguageModal = ref(false)
 const toastMessage = ref('')
 
 // Storage folder (Windows/macOS app only)
@@ -75,15 +79,12 @@ async function refreshStorageDir() {
   storageIsCustom.value = await platformStorage.isCustomStorageDir()
 }
 
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
-}
 
 async function openStorageFolder() {
   try {
     await platformStorage.openStorageDir()
   } catch (err) {
-    showToast(`폴더를 열 수 없습니다: ${errorText(err)}`)
+    showToast(t('library.toast.openFolderFailed', { error: errorText(err) }))
   }
 }
 
@@ -93,9 +94,9 @@ async function changeStorageFolder() {
     if (!picked) return
     await platformStorage.setStorageDir(picked)
     await refreshStorageDir()
-    showToast('저장 폴더를 변경했습니다. 이제부터 추가하는 책이 이 폴더에 저장됩니다.')
+    showToast(t('library.toast.storageChanged'))
   } catch (err) {
-    showToast(`저장 폴더를 변경할 수 없습니다: ${errorText(err)}`)
+    showToast(t('library.toast.storageChangeFailed', { error: errorText(err) }))
   }
 }
 
@@ -103,9 +104,9 @@ async function resetStorageFolder() {
   try {
     await platformStorage.setStorageDir(null)
     await refreshStorageDir()
-    showToast('기본 저장 폴더로 되돌렸습니다.')
+    showToast(t('library.toast.storageReset'))
   } catch (err) {
-    showToast(`기본 폴더로 되돌릴 수 없습니다: ${errorText(err)}`)
+    showToast(t('library.toast.storageResetFailed', { error: errorText(err) }))
   }
 }
 
@@ -116,11 +117,11 @@ async function handleRemoveBook(book: BookMeta) {
     // The file is permanently deleted from a user-visible folder: confirm first.
     try {
       const ok = await platformDialog.confirmAction({
-        title: '책 삭제',
-        message: `'${book.title}'을(를) 서재에서 삭제하고 저장 폴더의 파일도 삭제합니다.\n삭제한 파일은 되돌릴 수 없습니다.`,
+        title: t('library.delete.title'),
+        message: t('library.delete.withFileMessage', { title: book.title }),
         kind: 'warning',
-        confirmLabel: '삭제',
-        cancelLabel: '취소'
+        confirmLabel: t('common.delete'),
+        cancelLabel: t('common.cancel')
       })
       if (!ok) return
     } catch {
@@ -132,14 +133,11 @@ async function handleRemoveBook(book: BookMeta) {
   if (bookStore.isSyncConfigured()) {
     try {
       everywhere = await platformDialog.confirmAction({
-        title: '다른 기기에서도 삭제',
-        message:
-          `'${book.title}'을(를) 동기화하는 다른 기기의 서재와 동기화 서버(NAS)의 책 파일에서도 삭제할까요?\n` +
-          '다른 기기에서는 다음 동기화 때 삭제됩니다.\n\n' +
-          '확인(모든 기기에서 삭제) / 취소(이 기기에서만 삭제)',
+        title: t('library.deleteEverywhere.title'),
+        message: t('library.deleteEverywhere.message', { title: book.title }),
         kind: 'warning',
-        confirmLabel: '모든 기기에서 삭제',
-        cancelLabel: '이 기기에서만'
+        confirmLabel: t('library.deleteEverywhere.confirm'),
+        cancelLabel: t('library.deleteEverywhere.cancel')
       })
     } catch {
       everywhere = false
@@ -149,14 +147,14 @@ async function handleRemoveBook(book: BookMeta) {
     ? await bookStore.removeBookEverywhere(book.id)
     : await bookStore.removeBook(book.id)
   if (isDesktop.value) {
-    const where = everywhere ? ' 다른 기기에서도 다음 동기화 때 삭제됩니다.' : ''
+    const where = everywhere ? t('library.toast.alsoOtherDevices') : ''
     showToast(
       (fileDeleted
-        ? '서재에서 삭제하고 파일도 삭제했습니다.'
-        : '서재에서 삭제했습니다. 파일은 저장 폴더에 남아 있습니다.') + where
+        ? t('library.toast.removedWithFile')
+        : t('library.toast.removedKeptFile')) + where
     )
   } else if (everywhere) {
-    showToast('삭제했습니다. 다른 기기에서도 다음 동기화 때 삭제됩니다.')
+    showToast(t('library.toast.removedEverywhere'))
   }
 }
 
@@ -252,13 +250,13 @@ async function processDroppedItems(items: DroppedBookInput[]) {
       added++
     } catch (err) {
       failedCount++
-      showToast(`도서 추가 실패: ${errorText(err)}`)
+      showToast(t('library.toast.addFailed', { error: errorText(err) }))
     }
   }
   if (added > 0) {
-    showToast(`${added}권의 문서를 오프라인 서재에 추가했습니다.`)
+    showToast(t('library.toast.added', { count: added }))
   } else if (failedCount === 0) {
-    showToast('지원하는 파일 형식(.txt, .epub)을 선택해 주세요.')
+    showToast(t('library.toast.unsupported'))
   }
 }
 
@@ -270,7 +268,7 @@ async function processFiles(files: File[]) {
       continue
     }
     if (file.size > MAX_LOCAL_BOOK_BYTES) {
-      rejectedReason = `허용된 최대 도서 파일 크기(256 MB)를 초과했습니다: ${file.name}`
+      rejectedReason = t('library.toast.tooLarge', { name: file.name })
       continue
     }
     try {
@@ -278,15 +276,15 @@ async function processFiles(files: File[]) {
       await bookStore.addBookFromBuffer(buffer, file.name)
       added++
     } catch (err) {
-      rejectedReason = `도서 추가 실패: ${errorText(err)}`
+      rejectedReason = t('library.toast.addFailed', { error: errorText(err) })
     }
   }
   if (added > 0) {
-    showToast(`${added}권의 문서를 오프라인 서재에 추가했습니다.`)
+    showToast(t('library.toast.added', { count: added }))
   } else if (rejectedReason) {
     showToast(rejectedReason)
   } else {
-    showToast('지원하는 파일 형식(.txt, .epub)을 선택해 주세요.')
+    showToast(t('library.toast.unsupported'))
   }
 }
 
@@ -347,7 +345,7 @@ function formatFileSize(bytes: number): string {
           @click="fileInputRef?.click()"
         >
           <FolderOpen class="w-4 h-4 text-indigo-500" />
-          <span>파일 열기</span>
+          <span>{{ t('library.openFile') }}</span>
         </button>
 
         <button
@@ -357,7 +355,7 @@ function formatFileSize(bytes: number): string {
           @click="showDownloadModal = true"
         >
           <Download class="w-4 h-4 text-indigo-500" />
-          <span>다운로드</span>
+          <span>{{ t('library.download') }}</span>
         </button>
 
         <!-- Storage folder: open in Explorer/Finder or change it (desktop app only) -->
@@ -366,12 +364,12 @@ function formatFileSize(bytes: number): string {
             type="button"
             class="flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-all"
             :style="{ borderColor: showStoragePanel ? '#6366f1' : 'var(--ev-border)' }"
-            title="소설 저장 폴더"
+            :title="t('library.storage.tooltip')"
             :aria-expanded="showStoragePanel"
             @click="showStoragePanel = !showStoragePanel"
           >
             <FolderCog class="w-4 h-4 text-indigo-500" />
-            <span>저장 폴더</span>
+            <span>{{ t('library.storage.button') }}</span>
           </button>
 
           <template v-if="showStoragePanel">
@@ -381,11 +379,11 @@ function formatFileSize(bytes: number): string {
               :style="{ backgroundColor: 'var(--ev-surface)', borderColor: 'var(--ev-border)' }"
             >
               <p class="text-xs font-bold mb-1.5">
-                소설 저장 폴더
+                {{ t('library.storage.tooltip') }}
                 <span
                   class="ml-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-black/5 dark:bg-white/10 opacity-70"
                 >
-                  {{ storageIsCustom ? '사용자 지정' : '기본' }}
+                  {{ storageIsCustom ? t('library.storage.custom') : t('library.storage.default') }}
                 </span>
               </p>
               <p
@@ -402,7 +400,7 @@ function formatFileSize(bytes: number): string {
                   @click="openStorageFolder"
                 >
                   <FolderOpen class="w-4 h-4" />
-                  <span>폴더 열기</span>
+                  <span>{{ t('library.storage.open') }}</span>
                 </button>
                 <button
                   type="button"
@@ -411,7 +409,7 @@ function formatFileSize(bytes: number): string {
                   @click="changeStorageFolder"
                 >
                   <FolderCog class="w-4 h-4 text-indigo-500" />
-                  <span>폴더 변경</span>
+                  <span>{{ t('library.storage.change') }}</span>
                 </button>
                 <button
                   v-if="storageIsCustom"
@@ -421,13 +419,12 @@ function formatFileSize(bytes: number): string {
                   @click="resetStorageFolder"
                 >
                   <RotateCcw class="w-4 h-4 opacity-70" />
-                  <span>기본 폴더로</span>
+                  <span>{{ t('library.storage.reset') }}</span>
                 </button>
               </div>
 
               <p class="mt-3 text-[11px] leading-relaxed opacity-60">
-                폴더를 변경하면 이후 추가하는 책부터 새 폴더에 저장됩니다. 이미 추가한 책은 원래
-                폴더에 그대로 남아 있습니다.
+                {{ t('library.storage.hint') }}
               </p>
 
               <label
@@ -443,9 +440,9 @@ function formatFileSize(bytes: number): string {
                   "
                 />
                 <span class="text-xs leading-relaxed">
-                  <span class="font-semibold">서재에서 삭제할 때 파일도 삭제</span>
+                  <span class="font-semibold">{{ t('library.storage.deleteFileOnRemove') }}</span>
                   <span class="block text-[11px] opacity-60">
-                    끄면 서재 목록에서만 빠지고 파일은 저장 폴더에 남습니다.
+                    {{ t('library.storage.deleteFileOnRemoveHint') }}
                   </span>
                 </span>
               </label>
@@ -458,18 +455,30 @@ function formatFileSize(bytes: number): string {
           data-testid="open-sync-btn"
           class="flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-all"
           :style="{ borderColor: 'var(--ev-border)' }"
-          title="동기화"
+          :title="t('library.sync')"
           @click="showSyncModal = true"
         >
           <RefreshCw class="w-4 h-4 text-indigo-500" :class="{ 'animate-spin': bookStore.isSyncing }" />
-          <span class="hidden sm:inline">동기화</span>
+          <span class="hidden sm:inline">{{ t('library.sync') }}</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="open-language-btn"
+          class="p-2 rounded-xl border hover:border-indigo-500 transition-all"
+          :style="{ borderColor: 'var(--ev-border)' }"
+          :title="t('language.title')"
+          :aria-label="t('language.title')"
+          @click="showLanguageModal = true"
+        >
+          <Globe class="w-4 h-4 text-indigo-500" />
         </button>
 
         <button
           type="button"
           class="p-2 rounded-xl border hover:border-indigo-500 transition-all"
           :style="{ borderColor: 'var(--ev-border)' }"
-          :title="`현재 테마: ${settingsStore.settings.theme.toUpperCase()} (클릭하여 전환)`"
+          :title="t('library.themeTooltip', { theme: settingsStore.settings.theme.toUpperCase() })"
           @click="cycleTheme"
         >
           <Sun v-if="settingsStore.settings.theme === 'light'" class="w-4 h-4 text-amber-500" />
@@ -481,7 +490,7 @@ function formatFileSize(bytes: number): string {
           type="button"
           class="p-2 rounded-xl border hover:border-indigo-500 transition-all"
           :style="{ borderColor: 'var(--ev-border)' }"
-          title="앱 정보 및 업데이트"
+          :title="t('library.infoTooltip')"
           @click="showInfoModal = true"
         >
           <Info class="w-4 h-4 text-indigo-500" />
@@ -495,7 +504,7 @@ function formatFileSize(bytes: number): string {
         <div class="flex items-center gap-1.5 p-1 rounded-xl bg-black/5 dark:bg-white/5">
           <button
             v-for="tab in ([
-              { key: 'all', label: '전체 문서' },
+              { key: 'all', label: t('library.filter.all') },
               { key: 'epub', label: 'EPUB' },
               { key: 'txt', label: 'TXT' }
             ] as const)"
@@ -516,9 +525,9 @@ function formatFileSize(bytes: number): string {
         <div class="flex items-center gap-1 p-1 rounded-xl bg-black/5 dark:bg-white/5">
           <button
             v-for="opt in ([
-              { key: 'name', label: '이름' },
-              { key: 'recent', label: '접근' },
-              { key: 'progress', label: '페이지' }
+              { key: 'name', label: t('library.sort.name') },
+              { key: 'recent', label: t('library.sort.recent') },
+              { key: 'progress', label: t('library.sort.progress') }
             ] as const)"
             :key="opt.key"
             type="button"
@@ -530,8 +539,8 @@ function formatFileSize(bytes: number): string {
             "
             :title="
               sortBy === opt.key
-                ? `${opt.label} (${sortOrder === 'asc' ? '오름차순' : '내림차순'}, 다시 클릭하여 방향 전환)`
-                : `${opt.label} 정렬`
+                ? t('library.sort.activeTooltip', { label: opt.label, order: sortOrder === 'asc' ? t('library.sort.asc') : t('library.sort.desc') })
+                : t('library.sort.tooltip', { label: opt.label })
             "
             @click="selectSort(opt.key)"
           >
@@ -549,7 +558,7 @@ function formatFileSize(bytes: number): string {
         <input
           v-model="searchQuery"
           type="text"
-          placeholder="서재 내 제목·저자 검색..."
+          :placeholder="t('library.searchPlaceholder')"
           class="w-full pl-9 pr-3 py-1.5 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500"
           :style="{ borderColor: 'var(--ev-border)' }"
         />
@@ -570,9 +579,9 @@ function formatFileSize(bytes: number): string {
         :style="{ borderColor: 'var(--ev-border)' }"
       >
         <BookOpen class="w-12 h-12 mb-3 opacity-30" />
-        <p class="text-sm font-semibold mb-1">표시할 문서가 없습니다</p>
+        <p class="text-sm font-semibold mb-1">{{ t('library.empty.title') }}</p>
         <p class="text-xs opacity-60 mb-4">
-          컴퓨터/기기의 .txt, .epub 파일을 끌어다 놓거나 샘플 문서를 불러오세요.
+          {{ t('library.empty.hint') }}
         </p>
         <button
           type="button"
@@ -580,7 +589,7 @@ function formatFileSize(bytes: number): string {
           @click="bookStore.seedSampleBooks()"
         >
           <Sparkles class="w-4 h-4" />
-          <span>기본 샘플 북(EPUB & TXT) 다시 생성</span>
+          <span>{{ t('library.empty.samples') }}</span>
         </button>
       </div>
 
@@ -620,9 +629,9 @@ function formatFileSize(bytes: number): string {
                 :title="
                   isDesktop && book.storedPath
                     ? bookStore.deleteFileOnRemove
-                      ? '서재에서 삭제 (파일도 삭제)'
-                      : '서재에서 삭제 (파일은 유지)'
-                    : '서재에서 삭제'
+                      ? t('library.removeTooltip.withFile')
+                      : t('library.removeTooltip.keepFile')
+                    : t('library.removeTooltip.plain')
                 "
                 @click.stop="handleRemoveBook(book)"
               >
@@ -643,7 +652,7 @@ function formatFileSize(bytes: number): string {
           <div class="pt-3 border-t" :style="{ borderColor: 'var(--ev-border)' }">
             <div class="flex items-center justify-between text-xs mb-1.5">
               <span class="truncate opacity-75 max-w-[70%]">
-                {{ book.lastLocation?.chapterTitle || '읽기 전' }}
+                {{ book.lastLocation?.chapterTitle || t('library.notStarted') }}
               </span>
               <span class="font-mono font-bold text-indigo-600 dark:text-indigo-400">
                 {{ (book.lastLocation?.percentage ?? 0).toFixed(1) }}%
@@ -667,7 +676,7 @@ function formatFileSize(bytes: number): string {
     >
       <div class="px-8 py-6 rounded-2xl bg-slate-900 text-white shadow-2xl flex items-center gap-3">
         <Upload class="w-6 h-6 text-indigo-400 animate-bounce" />
-        <span class="text-base font-bold">여기에 .TXT 또는 .EPUB 파일을 놓아 서재에 추가하세요</span>
+        <span class="text-base font-bold">{{ t('library.dropHint') }}</span>
       </div>
     </div>
 
@@ -683,7 +692,7 @@ function formatFileSize(bytes: number): string {
     <NetworkDownloadModal
       :open="showDownloadModal"
       @close="showDownloadModal = false"
-      @downloaded="(b) => showToast(`'${b.title}' 다운로드 및 오프라인 저장 완료!`)"
+      @downloaded="(b) => showToast(t('library.toast.downloaded', { title: b.title }))"
     />
 
     <SyncModal
@@ -694,6 +703,11 @@ function formatFileSize(bytes: number): string {
     <AppInfoModal
       :open="showInfoModal"
       @close="showInfoModal = false"
+    />
+
+    <LanguageModal
+      :open="showLanguageModal"
+      @close="showLanguageModal = false"
     />
   </div>
 </template>

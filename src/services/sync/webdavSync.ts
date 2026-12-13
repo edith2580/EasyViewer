@@ -8,6 +8,7 @@ import type {
   SyncedBookInfo
 } from '@/types'
 import { platformStorage } from '@/services/storage/platformAdapter'
+import { t } from '@/i18n'
 import {
   createWebDavCollection,
   deleteWebDavFile,
@@ -182,9 +183,9 @@ export async function uploadBookFile(
   book: Pick<BookMeta, 'contentSha256' | 'format'>,
   buffer: ArrayBuffer
 ): Promise<string> {
-  if (!isSha256Hex(book.contentSha256)) throw new Error('책 파일 식별자(SHA-256)가 없습니다.')
-  if (buffer.byteLength === 0) throw new Error('책 파일이 비어 있습니다.')
-  if (buffer.byteLength > MAX_BOOK_UPLOAD_BYTES) throw new Error('64MB보다 큰 책은 올리지 않습니다.')
+  if (!isSha256Hex(book.contentSha256)) throw new Error(t('sync.book.noHash'))
+  if (buffer.byteLength === 0) throw new Error(t('sync.book.empty'))
+  if (buffer.byteLength > MAX_BOOK_UPLOAD_BYTES) throw new Error(t('sync.book.tooLarge'))
   const name = bookFileName(book.contentSha256, book.format)
   await putWebDavBinary(
     joinWebDavUrl(bookFilesDirUrl(config.serverUrl, config.folder), [name]),
@@ -200,7 +201,7 @@ export async function deleteBookFile(
   config: Pick<WebDavSyncConfig, 'serverUrl' | 'folder' | 'auth'>,
   name: string
 ): Promise<void> {
-  if (!BOOK_FILE_NAME.test(name)) throw new Error('삭제할 책 파일 이름이 올바르지 않습니다.')
+  if (!BOOK_FILE_NAME.test(name)) throw new Error(t('sync.book.badDeleteName'))
   await deleteWebDavFile(joinWebDavUrl(bookFilesDirUrl(config.serverUrl, config.folder), [name]), config.auth)
 }
 
@@ -222,7 +223,7 @@ export async function downloadBookFile(
   sha256: string,
   format: BookMeta['format']
 ): Promise<ArrayBuffer | null> {
-  if (!isSha256Hex(sha256)) throw new Error('책 파일 식별자(SHA-256)가 올바르지 않습니다.')
+  if (!isSha256Hex(sha256)) throw new Error(t('sync.book.badHash'))
   const url = joinWebDavUrl(bookFilesDirUrl(config.serverUrl, config.folder), [bookFileName(sha256, format)])
   return getWebDavBinary(url, config.auth, 256 * 1024 * 1024)
 }
@@ -456,7 +457,7 @@ export function sanitizeDeviceDocument(raw: unknown): DeviceSyncDocument | null 
     const fileName = text(info.fileName)
     books[key] = {
       syncKey: key,
-      title: text(info.title) || '제목 없음',
+      title: text(info.title) || t('sync.book.untitled'),
       author: text(info.author) ?? '',
       format,
       fileSize: Math.max(0, finite(info.fileSize) ?? 0),
@@ -501,7 +502,7 @@ export function sanitizeDeviceDocument(raw: unknown): DeviceSyncDocument | null 
     schema: 'easyviewer.device-sync',
     version: 2,
     deviceId: rec.deviceId,
-    deviceLabel: text(rec.deviceLabel, 64) || '알 수 없는 기기',
+    deviceLabel: text(rec.deviceLabel, 64) || t('device.unknown'),
     updatedAt: finite(rec.updatedAt) ?? 0,
     books,
     positions,
@@ -696,7 +697,7 @@ export async function synchronizeWithWebDav(
 ): Promise<WebDavSyncResult> {
   const deviceId = await getOrCreateDeviceId()
   if (!DEVICE_ID_PATTERN.test(deviceId)) {
-    throw new Error('이 기기의 동기화 ID 형식이 올바르지 않습니다.')
+    throw new Error(t('sync.badDeviceId'))
   }
   const folder = config.folder.trim() || DEFAULT_WEBDAV_SYNC_FOLDER
   const segments = [...splitWebDavFolder(folder), 'sync-v2', 'devices']
@@ -802,7 +803,7 @@ export async function synchronizeWithWebDav(
     uploadedBytes: new TextEncoder().encode(body).length,
     uploadBookIds: books.uploadBookIds,
     deleteFileNames: books.deleteFileNames,
-    ...(books.error ? { bookFilesError: `서버의 책 폴더 확인 실패: ${books.error}` } : {}),
+    ...(books.error ? { bookFilesError: t('sync.booksFolderFailed', { error: books.error }) } : {}),
     bookFiles: books.bookFiles
   }
 }

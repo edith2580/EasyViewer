@@ -62,6 +62,7 @@ import {
   sanitizeReadingPositions
 } from '@/services/sync/syncService'
 import { useSettingsStore } from './useSettingsStore'
+import { t } from '@/i18n'
 
 const BOOKS_META_KEY = 'library_books_v1'
 const POSITIONS_KEY = 'reading_positions_v1'
@@ -96,7 +97,7 @@ const DEVICE_LABELS: Record<RuntimeOs, string> = {
   linux: 'Linux',
   android: 'Android',
   ios: 'iOS',
-  web: '웹 브라우저'
+  web: 'Web'
 }
 
 /**
@@ -127,9 +128,19 @@ async function sha256Hex(buffer: ArrayBuffer): Promise<string | undefined> {
   }
 }
 
+/** Placeholder authors written when a book has none (in any language the app ever used). */
+function isPlaceholderAuthor(author: string): boolean {
+  return ['TXT 문서', 'TXT document', t('book.txtDocument')].includes(author)
+}
+
+/** Placeholder titles written for an EPUB without a title. */
+function isPlaceholderTitle(title: string): boolean {
+  return ['제목 없는 EPUB', 'Untitled EPUB', t('book.untitledEpub')].includes(title)
+}
+
 /** File name for a book imported before original names were kept (rebuilt from its metadata). */
 function legacyFileName(book: BookMeta): string {
-  const hasAuthor = book.format === 'txt' && book.author && book.author !== 'TXT 문서'
+  const hasAuthor = book.format === 'txt' && book.author && !isPlaceholderAuthor(book.author)
   const base = hasAuthor ? `${book.title} - ${book.author}` : book.title
   return `${base}.${book.format}`
 }
@@ -329,12 +340,12 @@ export const useBookStore = defineStore('books', () => {
     )
 
     let title = filename.replace(/\.(epub|txt)$/i, '')
-    let author = format === 'epub' ? 'EPUB 문서' : 'TXT 문서'
+    let author = format === 'epub' ? t('book.epubDocument') : t('book.txtDocument')
     let coverUrl: string | undefined
 
     if (format === 'epub') {
       const epubMeta = await extractEpubMetadata(buffer)
-      if (epubMeta.title && epubMeta.title !== '제목 없는 EPUB') {
+      if (epubMeta.title && !isPlaceholderTitle(epubMeta.title)) {
         title = epubMeta.title
       }
       if (epubMeta.author) {
@@ -562,7 +573,7 @@ export const useBookStore = defineStore('books', () => {
       bookId,
       locator,
       percentage: Math.round(percentage * 10) / 10,
-      title: title || '책갈피',
+      title: title || t('bookmark.defaultTitle'),
       excerpt: excerpt.slice(0, 120),
       createdAt: Date.now()
     }
@@ -634,7 +645,7 @@ export const useBookStore = defineStore('books', () => {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       lastSyncError.value = msg
-      syncStatusMessage.value = `자동 동기화 실패: ${msg}`
+      syncStatusMessage.value = t('sync.autoFailed', { error: msg })
       return false
     }
   }
@@ -657,9 +668,10 @@ export const useBookStore = defineStore('books', () => {
   async function resolveDeviceLabel(): Promise<string> {
     if (deviceLabel) return deviceLabel
     try {
-      deviceLabel = DEVICE_LABELS[(await getAppRuntimeInfo()).os] || '알 수 없는 기기'
+      const os = (await getAppRuntimeInfo()).os
+      deviceLabel = os === 'web' ? t('device.web') : DEVICE_LABELS[os] || t('device.unknown')
     } catch {
-      deviceLabel = '알 수 없는 기기'
+      deviceLabel = t('device.unknown')
     }
     return deviceLabel
   }
@@ -688,13 +700,13 @@ export const useBookStore = defineStore('books', () => {
     const settings = useSettingsStore().settings
     const serverUrl = settings.syncWebDavUrl
     if (!serverUrl) {
-      throw new Error('동기화용 WebDAV 서버를 먼저 등록해 주세요.')
+      throw new Error(t('sync.serverRequired'))
     }
     const username = settings.syncWebDavUsername ?? ''
     const password = await getSyncWebDavPassword()
     if (!password && username) {
       throw new Error(
-        '동기화용 WebDAV 비밀번호가 없습니다. 동기화 화면에서 "수정"을 눌러 비밀번호를 다시 입력해 주세요.'
+        t('sync.passwordRequired')
       )
     }
     return {
@@ -745,8 +757,8 @@ export const useBookStore = defineStore('books', () => {
     await persistAll()
 
     const otherDevices = result.devices.length - 1
-    const parts = [`다른 기기 ${otherDevices}대`, `${result.updatedCount}권 위치 갱신`]
-    if (removedHere > 0) parts.push(`다른 기기에서 삭제한 책 ${removedHere}권 정리`)
+    const parts = [t('sync.result.devices', { count: otherDevices }), t('sync.result.updated', { count: result.updatedCount })]
+    if (removedHere > 0) parts.push(t('sync.result.removed', { count: removedHere }))
     // Book files are not transferred here: they go to the background queue, one at a time.
     const uploadsQueued = await queueUploads(
       books.value.filter((book) => result.uploadBookIds.includes(book.id))
@@ -754,12 +766,12 @@ export const useBookStore = defineStore('books', () => {
     const deletesQueued = await transferQueue.enqueue(
       result.deleteFileNames.map((name) => ({ kind: 'delete' as const, key: name, title: name }))
     )
-    if (uploadsQueued > 0) parts.push(`책 파일 ${uploadsQueued}개 올리기 대기`)
-    if (deletesQueued > 0) parts.push(`서버의 책 파일 ${deletesQueued}개 삭제 대기`)
+    if (uploadsQueued > 0) parts.push(t('sync.result.uploadsQueued', { count: uploadsQueued }))
+    if (deletesQueued > 0) parts.push(t('sync.result.deletesQueued', { count: deletesQueued }))
     const uploadNote = result.bookFilesError ? ` · ${result.bookFilesError}` : ''
     return {
       updatedCount: result.updatedCount,
-      message: `WebDAV 동기화 완료 (${parts.join(' · ')})${uploadNote}`
+      message: `${t('sync.result.done', { parts: parts.join(' · ') })}${uploadNote}`
     }
   }
 
@@ -771,14 +783,14 @@ export const useBookStore = defineStore('books', () => {
     const item = remoteOnlyBooks.value.find((r) => r.info.syncKey === syncKey)
     const sha = item ? remoteBookSha256(item) : undefined
     if (!item || !sha) {
-      throw new PermanentTransferError('이 책은 서버에서 받을 수 없습니다. 동기화를 다시 해 주세요.')
+      throw new PermanentTransferError(t('transfer.err.notDownloadable'))
     }
     const buffer = await downloadBookFile(await resolveSyncTarget(), sha, item.info.format)
     if (!buffer) {
-      throw new PermanentTransferError('서버에 이 책 파일이 없습니다. 책을 읽던 기기에서 먼저 동기화해 주세요.')
+      throw new PermanentTransferError(t('transfer.err.notOnServer'))
     }
     if ((await sha256Hex(buffer)) !== sha) {
-      throw new PermanentTransferError('받은 파일이 원래 책과 다릅니다(SHA-256 불일치). 서버의 파일을 확인해 주세요.')
+      throw new PermanentTransferError(t('transfer.err.hashMismatch'))
     }
     const name = item.info.fileName || `${item.info.title}.${item.info.format}`
     const added = await addBookFromBuffer(buffer, name, item.info.format, item.info.sourceUrl)
@@ -793,28 +805,28 @@ export const useBookStore = defineStore('books', () => {
     if (job.kind === 'download') {
       const book = await downloadSyncedBook(job.key)
       const loc = positions.value[book.id]
-      return loc ? `서재에 추가 · ${loc.percentage}%부터 이어 읽기` : '서재에 추가'
+      return loc ? t('transfer.note.addedAt', { percent: loc.percentage }) : t('transfer.note.added')
     }
     const target = await resolveSyncTarget()
     if (job.kind === 'delete') {
       await deleteBookFile(target, job.key)
       await updateCachedBookFiles({ remove: job.key })
       await refreshRemoteOnlyFromCache()
-      return '서버에서 삭제'
+      return t('transfer.note.deleted')
     }
     const book = books.value.find((b) => b.id === job.bookId)
-    if (!book || !book.contentSha256) throw new PermanentTransferError('서재에 없는 책이라 올리지 않았습니다.')
+    if (!book || !book.contentSha256) throw new PermanentTransferError(t('transfer.err.notInLibrary'))
     if (bookDeletions.value[bookSyncKey(book)] !== undefined && bookDeletions.value[bookSyncKey(book)] >= Math.max(book.addedAt, book.lastOpenedAt)) {
-      throw new PermanentTransferError('모든 기기에서 삭제한 책이라 올리지 않았습니다.')
+      throw new PermanentTransferError(t('transfer.err.deletedEverywhere'))
     }
     const name = bookFileName(book.contentSha256, book.format)
     const cache = await loadWebDavSyncCache()
-    if (cache?.bookFiles?.includes(name)) return '이미 서버에 있음'
+    if (cache?.bookFiles?.includes(name)) return t('transfer.note.alreadyThere')
     const buffer = await platformStorage.loadBookBinary(book.id, book.storedPath)
-    if (!buffer) throw new PermanentTransferError('책 파일을 읽을 수 없어 올리지 않았습니다.')
+    if (!buffer) throw new PermanentTransferError(t('transfer.err.unreadable'))
     await uploadBookFile(target, book, buffer)
     await updateCachedBookFiles({ add: name })
-    return '서버에 올림'
+    return t('transfer.note.uploaded')
   }
 
   const transferQueue = new TransferQueue({
@@ -997,7 +1009,7 @@ export const useBookStore = defineStore('books', () => {
     ) {
       return null
     }
-    return { location: { ...candidate, bookId }, deviceLabel: label || '다른 기기' }
+    return { location: { ...candidate, bookId }, deviceLabel: label || t('sync.remote.otherDevice') }
   }
 
   /**
@@ -1028,12 +1040,12 @@ export const useBookStore = defineStore('books', () => {
     try {
       raw = JSON.parse(jsonText)
     } catch {
-      throw new Error('JSON 형식이 올바르지 않습니다. 내보내기로 만든 텍스트 전체를 붙여넣어 주세요.')
+      throw new Error(t('snapshot.err.badJson'))
     }
     const record = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null
     if (record?.schema === 'easyviewer.device-sync') {
       const doc = sanitizeDeviceDocument(raw)
-      if (!doc) throw new Error('동기화 스냅샷의 내용이 올바르지 않습니다.')
+      if (!doc) throw new Error(t('snapshot.err.badContent'))
       return doc
     }
     if (record && record.positions && typeof record.positions === 'object') {
@@ -1055,17 +1067,17 @@ export const useBookStore = defineStore('books', () => {
         schema: 'easyviewer.device-sync',
         version: 2,
         deviceId: typeof legacy.deviceId === 'string' && legacy.deviceId ? legacy.deviceId : 'snapshot',
-        deviceLabel: '스냅샷',
+        deviceLabel: t('snapshot.deviceLabel'),
         updatedAt: typeof legacy.exportedAt === 'number' ? legacy.exportedAt : Date.now(),
         books: {},
         positions: docPositions,
         bookmarks: docBookmarks,
         bookmarkTombstones: {}
       })
-      if (!doc) throw new Error('동기화 스냅샷의 내용이 올바르지 않습니다.')
+      if (!doc) throw new Error(t('snapshot.err.badContent'))
       return doc
     }
-    throw new Error('EasyViewer 동기화 스냅샷이 아닙니다. 내보내기로 만든 텍스트를 붙여넣어 주세요.')
+    throw new Error(t('snapshot.err.notSnapshot'))
   }
 
   /**

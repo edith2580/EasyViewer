@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { useRoute, useRouter } from 'vue-router'
 import { useBookStore } from '@/stores/useBookStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
+import { errorText, t } from '@/i18n'
 import { platformStorage } from '@/services/storage/platformAdapter'
 import { EpubViewerEngine } from '@/engines/epub/epubEngine'
 import {
@@ -73,7 +74,7 @@ const readerCanvasRef = ref<HTMLElement | null>(null)
 const tocItems = ref<TocItem[]>([])
 const currentLocator = ref<string>('')
 const currentPercentage = ref<number>(0)
-const currentChapterTitle = ref<string>('본문')
+const currentChapterTitle = ref<string>(t('reader.body'))
 
 // Search state
 const isSearching = ref(false)
@@ -351,14 +352,14 @@ async function loadDocument() {
 
   const book = currentBook.value
   if (!book) {
-    loadError.value = '요청한 문서를 서재에서 찾을 수 없습니다.'
+    loadError.value = t('reader.error.notFound')
     isLoading.value = false
     return
   }
 
   const buffer = await platformStorage.loadBookBinary(book.id, book.storedPath)
   if (!buffer) {
-    loadError.value = '문서 원본 데이터가 로컬 캐시에 존재하지 않습니다.'
+    loadError.value = t('reader.error.noData')
     isLoading.value = false
     return
   }
@@ -369,7 +370,7 @@ async function loadDocument() {
   const initialPercentage = savedLoc?.percentage ?? 0
   currentLocator.value = initialLocator
   currentPercentage.value = initialPercentage
-  currentChapterTitle.value = savedLoc?.chapterTitle || '본문'
+  currentChapterTitle.value = savedLoc?.chapterTitle || t('reader.body')
 
   if (book.format === 'epub') {
     isLoading.value = false
@@ -394,7 +395,7 @@ async function loadDocument() {
       )
       tocItems.value = info.toc
     } catch (err: any) {
-      loadError.value = err?.message || 'EPUB 파일을 렌더링하는 중 오류가 발생했습니다.'
+      loadError.value = err?.message ? errorText(err) : t('reader.error.epubRender')
     }
   } else {
     // TXT Document
@@ -528,7 +529,7 @@ function syncTxtPaginatedLocation() {
 }
 
 function findTxtChapterForOffset(offset: number): string {
-  let active = '본문'
+  let active = t('reader.body')
   for (const item of tocItems.value) {
     const itemOffset = parseOffsetLocator(item.href)
     if (itemOffset <= offset) {
@@ -716,7 +717,7 @@ async function handleToggleBookmark() {
   const existing = bookBookmarks.value.find((b) => b.locator === currentLocator.value)
   if (existing) {
     await bookStore.removeBookmark(currentBook.value.id, existing.id)
-    showToast('현재 위치의 책갈피를 해제했습니다.')
+    showToast(t('reader.toast.bookmarkRemoved'))
     return
   }
   await handleAddBookmark()
@@ -742,7 +743,7 @@ async function handleAddBookmark() {
     currentChapterTitle.value || currentBook.value.title,
     excerpt
   )
-  showToast('현재 위치를 책갈피에 저장했습니다.')
+  showToast(t('reader.toast.bookmarkAdded'))
 }
 
 async function handleSelectBookmark(bm: BookmarkItem) {
@@ -822,7 +823,7 @@ async function handleQuickSync() {
     }
     showToast(res.message)
   } catch (err) {
-    showToast(err instanceof Error ? err.message : '동기화 중 오류가 발생했습니다.')
+    showToast(errorText(err, 'reader.toast.syncFailed'))
   }
 }
 
@@ -858,7 +859,7 @@ async function acceptRemoteOffer() {
   remoteOffer.value = null
   if (!offer) return
   await goToLocator(offer.locator)
-  showToast(`${offer.deviceLabel}에서 읽던 위치로 이동했습니다.`)
+  showToast(t('reader.toast.movedToRemote', { device: offer.deviceLabel }))
 }
 
 function handleKeydown(e: KeyboardEvent) {
@@ -1027,14 +1028,14 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="p-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-          title="서재로 돌아가기"
+          :title="t('common.back')"
           @click="router.push({ name: 'library' })"
         >
           <ArrowLeft class="w-5 h-5" />
         </button>
 
         <div class="min-w-0">
-          <h1 class="text-sm font-bold truncate">{{ currentBook?.title || '문서 뷰어' }}</h1>
+          <h1 class="text-sm font-bold truncate">{{ currentBook?.title || t('reader.defaultTitle') }}</h1>
           <p class="text-[11px] opacity-60 truncate">
             {{ currentChapterTitle }} · {{ currentPercentage.toFixed(1) }}%
           </p>
@@ -1046,27 +1047,27 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-          title="목차 및 챕터 이동"
+          :title="t('reader.tocTooltip')"
           @click="openDrawerTab('toc')"
         >
           <ListTree class="w-4 h-4 text-indigo-500" />
-          <span class="hidden md:inline">목차</span>
+          <span class="hidden md:inline">{{ t('reader.toc') }}</span>
         </button>
 
         <button
           type="button"
           class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-          title="통합 본문 검색 (Ctrl+F)"
+          :title="t('reader.searchTooltip')"
           @click="openDrawerTab('search')"
         >
           <Search class="w-4 h-4 text-indigo-500" />
-          <span class="hidden md:inline">검색</span>
+          <span class="hidden md:inline">{{ t('reader.search') }}</span>
         </button>
 
         <button
           type="button"
           class="p-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-          :title="isCurrentPositionBookmarked ? '책갈피 해제 (Ctrl+B)' : '현재 위치 책갈피 추가 (Ctrl+B)'"
+          :title="isCurrentPositionBookmarked ? t('reader.bookmarkRemoveTooltip') : t('reader.bookmarkAddTooltip')"
           @click="handleToggleBookmark"
         >
           <BookmarkCheck
@@ -1079,7 +1080,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-          title="책갈피 목록 보기"
+          :title="t('reader.bookmarksTooltip')"
           @click="openDrawerTab('bookmarks')"
         >
           <span class="text-xs font-mono px-1.5 py-0.5 rounded-md bg-indigo-500/10 text-indigo-500">
@@ -1090,7 +1091,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="p-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-          title="마지막 읽은 위치 동기화"
+          :title="t('reader.syncTooltip')"
           @click="handleQuickSync"
         >
           <RefreshCw class="w-4 h-4" :class="{ 'animate-spin': bookStore.isSyncing }" />
@@ -1099,7 +1100,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-xs transition-colors"
-          title="글꼴·테마·보기 방식 옵션"
+          :title="t('reader.settingsTooltip')"
           @click="settingsOpen = true"
         >
           <Settings class="w-3.5 h-3.5" />
@@ -1125,7 +1126,7 @@ onBeforeUnmount(() => {
         :style="{ backgroundColor: 'var(--ev-reader-bg)' }"
       >
         <Loader2 class="w-8 h-8 animate-spin text-indigo-500" />
-        <p class="text-sm font-medium opacity-75">문서를 불러오고 있습니다...</p>
+        <p class="text-sm font-medium opacity-75">{{ t('reader.loading') }}</p>
       </div>
 
       <!-- Error State -->
@@ -1139,7 +1140,7 @@ onBeforeUnmount(() => {
           class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold"
           @click="router.push({ name: 'library' })"
         >
-          서재로 돌아가기
+          {{ t('common.back') }}
         </button>
       </div>
 
@@ -1245,7 +1246,7 @@ onBeforeUnmount(() => {
     >
       <div class="flex items-center gap-2 shrink-0">
         <span class="font-semibold uppercase px-2 py-0.5 rounded-md bg-black/5 dark:bg-white/10">
-          {{ settingsStore.settings.viewMode === 'paginated' ? '가로 페이지' : '세로 스크롤' }}
+          {{ settingsStore.settings.viewMode === 'paginated' ? t('reader.mode.paginated') : t('reader.mode.scroll') }}
         </span>
         <span
           v-if="currentBook?.format === 'txt'"
@@ -1277,7 +1278,7 @@ onBeforeUnmount(() => {
             {{ txtPageState.pageNumber }} / {{ txtPageState.totalPages }}p ·
           </template>
           <template v-else>
-            페이지 계산 중 {{ Math.round(txtPageState.progress * 100) }}% ·
+            {{ t('reader.pageCounting', { percent: Math.round(txtPageState.progress * 100) }) }}
           </template>
         </span>
         <span class="font-bold text-indigo-600 dark:text-indigo-400">
@@ -1351,7 +1352,7 @@ onBeforeUnmount(() => {
       :style="{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 4.5rem)' }"
     >
       <span class="flex-1 min-w-0 leading-relaxed">
-        {{ remoteOffer.deviceLabel }}에서 <b>{{ remoteOffer.percentage }}%</b>까지 읽었습니다<template v-if="remoteOffer.chapterTitle"> · {{ remoteOffer.chapterTitle }}</template>
+        <b>{{ t('reader.remoteOffer', { device: remoteOffer.deviceLabel, percent: remoteOffer.percentage }) }}</b><template v-if="remoteOffer.chapterTitle"> · {{ remoteOffer.chapterTitle }}</template>
       </span>
       <button
         type="button"
@@ -1359,12 +1360,12 @@ onBeforeUnmount(() => {
         class="px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 font-semibold shrink-0"
         @click="acceptRemoteOffer"
       >
-        이동
+        {{ t('reader.remoteOfferGo') }}
       </button>
       <button
         type="button"
         class="px-2 py-1.5 rounded-lg opacity-70 hover:opacity-100 shrink-0"
-        aria-label="닫기"
+        :aria-label="t('common.close')"
         @click="remoteOffer = null"
       >
         ✕

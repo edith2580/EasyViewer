@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useBookStore } from '@/stores/useBookStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
+import { currentLanguage, errorText, localizeErrorMessage as localizeError, t } from '@/i18n'
 import { DEFAULT_WEBDAV_SYNC_FOLDER, MAX_BOOK_UPLOAD_BYTES } from '@/services/sync/webdavSync'
 import { getSyncWebDavPassword } from '@/services/sync/syncAccount'
 import { transferKindLabel, type TransferKind } from '@/services/sync/transferQueue'
@@ -114,16 +115,16 @@ async function handleSaveAccount() {
   formError.value = ''
   const f = form.value
   if (!f.url.trim()) {
-    formError.value = 'WebDAV 서버 주소를 입력해 주세요.'
+    formError.value = t('sync.form.urlRequired')
     return
   }
   const isNewAccount = !syncAccount.value
   if (f.username.trim() && !f.password && (isNewAccount || !hasStoredPassword.value)) {
-    formError.value = '비밀번호를 입력해 주세요.'
+    formError.value = t('sync.form.passwordRequired')
     return
   }
   if (f.rememberPassword && !hasSecureCredentialStore.value && !f.webStorageConsent) {
-    formError.value = '웹 환경에서 비밀번호를 기억하려면 브라우저 저장소 안내에 동의해 주세요.'
+    formError.value = t('sync.form.consentRequired')
     return
   }
   isSaving.value = true
@@ -137,7 +138,7 @@ async function handleSaveAccount() {
       webStorageConsent: f.webStorageConsent
     })
   } catch (err: unknown) {
-    formError.value = err instanceof Error ? err.message : '동기화 서버를 저장하지 못했습니다.'
+    formError.value = errorText(err, 'sync.form.saveFailed')
     return
   } finally {
     isSaving.value = false
@@ -158,7 +159,7 @@ async function handleDisconnect() {
   await bookStore.disconnectSyncWebDav()
   await refreshPasswordState()
   startEditing() // a blank form for registering again
-  feedbackMsg.value = '동기화 서버 연결을 해제했습니다. 이 기기의 서재와 읽기 위치는 그대로 남습니다.'
+  feedbackMsg.value = t('sync.disconnected')
   errorMsg.value = ''
   pendingConsentPrompt.value = null
 }
@@ -187,7 +188,7 @@ watch(
 
 function formatTime(ms: number): string {
   if (!ms) return '-'
-  return new Date(ms).toLocaleString('ko-KR', {
+  return new Date(ms).toLocaleString(currentLanguage.value, {
     month: 'numeric',
     day: 'numeric',
     hour: '2-digit',
@@ -236,7 +237,7 @@ async function handleRunSync() {
         certChanged: err.certChanged
       }
     }
-    errorMsg.value = err instanceof Error ? err.message : '동기화 중 오류가 발생했습니다.'
+    errorMsg.value = errorText(err, 'reader.toast.syncFailed')
   }
 }
 
@@ -297,10 +298,9 @@ async function handleDeleteSelectedEverywhere() {
   try {
     await bookStore.deleteRemoteBooksEverywhere(keys)
     remoteDownloadMsg.value =
-      `${keys.length}권을 모든 기기에서 삭제하도록 기록했습니다. ` +
-      '다른 기기의 서재와 서버의 책 파일에서는 다음 동기화 때 삭제됩니다.'
+      t('sync.remote.deleteRecorded', { count: keys.length })
   } catch (err: unknown) {
-    remoteDownloadError.value = err instanceof Error ? err.message : '삭제하지 못했습니다.'
+    remoteDownloadError.value = errorText(err, 'sync.remote.deleteFailed')
   } finally {
     isDeletingEverywhere.value = false
   }
@@ -327,7 +327,7 @@ async function handleDownloadSelected() {
   const added = await bookStore.queueDownloads(keys)
   selectedKeys.value = selectedKeys.value.filter((key) => !keys.includes(key))
   remoteDownloadMsg.value =
-    `${added}권을 받기 대기열에 넣었습니다. 백그라운드에서 한 권씩 차례로 받아 서재에 추가합니다.`
+    t('sync.remote.queued', { count: added })
 }
 
 // ---- Background transfer queue (status) --------------------------------------------------------
@@ -342,11 +342,11 @@ const showTransferPanel = computed(
 const transferPaused = computed(() => bookStore.transfers.pausedUntil > Date.now() && !bookStore.transfers.current)
 
 function transferVerb(kind: TransferKind): string {
-  return kind === 'upload' ? '올리는 중' : kind === 'download' ? '받는 중' : '서버에서 삭제하는 중'
+  return kind === 'upload' ? t('sync.transfer.uploading') : kind === 'download' ? t('sync.transfer.downloading') : t('sync.transfer.deleting')
 }
 
 function formatClock(ms: number): string {
-  return new Date(ms).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  return new Date(ms).toLocaleTimeString(currentLanguage.value, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
 // Snapshot messages are shown next to the snapshot section, not at the top of the screen.
@@ -360,7 +360,7 @@ async function handleExportJson() {
   try {
     syncSnapshotJson.value = await bookStore.exportSyncSnapshot()
   } catch (err: unknown) {
-    snapshotError.value = err instanceof Error ? err.message : '스냅샷을 만들지 못했습니다.'
+    snapshotError.value = errorText(err, 'sync.snapshot.exportFailed')
     return
   }
   let clipboardOk = false
@@ -375,31 +375,31 @@ async function handleExportJson() {
     // Clipboard permission denied: the text stays in the box to copy by hand.
   }
   snapshotMsg.value = clipboardOk
-    ? '스냅샷을 만들어 클립보드에 복사했습니다. 다른 기기의 이 칸에 붙여넣고 "가져와서 병합"을 누르세요.'
-    : '스냅샷을 만들었습니다. 아래 텍스트를 직접 복사해 다른 기기에 붙여넣으세요.'
+    ? t('sync.snapshot.copied')
+    : t('sync.snapshot.created')
 }
 
 async function handleImportJson() {
   snapshotMsg.value = ''
   snapshotError.value = ''
   if (!syncSnapshotJson.value.trim()) {
-    snapshotError.value = '가져올 스냅샷이 없습니다. 다른 기기에서 "내보내기"한 텍스트를 위 칸에 붙여넣어 주세요.'
+    snapshotError.value = t('sync.snapshot.empty')
     return
   }
   isImporting.value = true
   try {
     const res = await bookStore.importSyncSnapshot(syncSnapshotJson.value)
-    const parts = [`읽은 위치 ${res.updatedCount}권 갱신`]
-    if (res.bookmarkCount > 0) parts.push(`책갈피 ${res.bookmarkCount}개 추가`)
-    if (res.missingBooks > 0) parts.push(`이 기기 서재에 없는 책 ${res.missingBooks}권은 건너뜀`)
+    const parts = [t('sync.snapshot.updated', { count: res.updatedCount })]
+    if (res.bookmarkCount > 0) parts.push(t('sync.snapshot.bookmarks', { count: res.bookmarkCount }))
+    if (res.missingBooks > 0) parts.push(t('sync.snapshot.missing', { count: res.missingBooks }))
     snapshotMsg.value =
       res.updatedCount === 0 && res.bookmarkCount === 0
-        ? `병합했지만 바뀐 내용이 없습니다 (이 기기의 기록이 같거나 더 최신입니다${
-            res.missingBooks > 0 ? ` · 서재에 없는 책 ${res.missingBooks}권` : ''
-          }).`
-        : `병합했습니다: ${parts.join(' · ')}.`
+        ? t('sync.snapshot.noChange', {
+            missing: res.missingBooks > 0 ? t('sync.snapshot.noChangeMissing', { count: res.missingBooks }) : ''
+          })
+        : t('sync.snapshot.merged', { parts: parts.join(' · ') })
   } catch (err: unknown) {
-    snapshotError.value = err instanceof Error ? err.message : '스냅샷을 가져오지 못했습니다.'
+    snapshotError.value = errorText(err, 'sync.snapshot.importFailed')
   } finally {
     isImporting.value = false
   }
@@ -431,8 +431,8 @@ async function handleImportJson() {
           type="button"
           class="p-2 rounded-xl border flex items-center justify-center hover:border-indigo-500 active:scale-95 transition-all shrink-0"
           :style="{ borderColor: 'var(--ev-border)' }"
-          title="서재로 돌아가기"
-          aria-label="닫기"
+          :title="t('common.back')"
+          :aria-label="t('common.close')"
           @click="emit('close')"
         >
           <ArrowLeft class="w-4 h-4" />
@@ -443,7 +443,7 @@ async function handleImportJson() {
         </div>
 
         <h2 class="text-base font-extrabold tracking-tight truncate">
-          동기화
+          {{ t('sync.title') }}
         </h2>
       </div>
     </header>
@@ -469,11 +469,10 @@ async function handleImportJson() {
           <div>
             <h3 class="flex items-center gap-1.5 text-xs font-semibold">
               <HardDrive class="w-3.5 h-3.5 text-indigo-500" />
-              <span>동기화용 WebDAV 서버</span>
+              <span>{{ t('sync.server.title') }}</span>
             </h3>
             <p class="mt-1 text-[11px] opacity-60 leading-relaxed">
-              NAS·Nextcloud 같은 내 WebDAV 저장소를 거쳐 여러 기기의 읽던 위치와 책갈피를 맞춥니다.
-              책 다운로드용 WebDAV 연결과는 따로 관리하며, 동기화 서버는 하나만 등록합니다.
+              {{ t('sync.server.intro') }}
             </p>
           </div>
 
@@ -485,20 +484,20 @@ async function handleImportJson() {
             :style="{ borderColor: 'var(--ev-border)' }"
           >
             <dl class="grid grid-cols-[4.5rem_1fr] gap-x-2 gap-y-1">
-              <dt class="opacity-60">서버</dt>
+              <dt class="opacity-60">{{ t('sync.server.server') }}</dt>
               <dd class="font-medium break-all select-text" data-testid="sync-webdav-summary-url">{{ syncAccount.url }}</dd>
-              <dt class="opacity-60">아이디</dt>
-              <dd class="break-all">{{ syncAccount.username || '(없음)' }}</dd>
-              <dt class="opacity-60">폴더</dt>
+              <dt class="opacity-60">{{ t('sync.server.username') }}</dt>
+              <dd class="break-all">{{ syncAccount.username || t('common.none') }}</dd>
+              <dt class="opacity-60">{{ t('sync.server.folder') }}</dt>
               <dd class="break-all">{{ syncAccount.folder }}</dd>
-              <dt class="opacity-60">비밀번호</dt>
+              <dt class="opacity-60">{{ t('sync.server.password') }}</dt>
               <dd>
-                <template v-if="!syncAccount.username">사용 안 함</template>
-                <span v-else-if="passwordMissing" class="text-amber-600 font-medium">없음</span>
+                <template v-if="!syncAccount.username">{{ t('sync.server.passwordUnused') }}</template>
+                <span v-else-if="passwordMissing" class="text-amber-600 font-medium">{{ t('sync.server.passwordMissing') }}</span>
                 <template v-else-if="syncAccount.rememberPassword">
-                  저장됨 ({{ hasSecureCredentialStore ? 'OS 키체인' : '브라우저 저장소' }})
+                  {{ t('sync.server.passwordSaved', { where: hasSecureCredentialStore ? t('sync.server.keychain') : t('sync.server.browserStorage') }) }}
                 </template>
-                <template v-else>앱 실행 중에만 기억</template>
+                <template v-else>{{ t('sync.server.passwordSession') }}</template>
               </dd>
             </dl>
             <p
@@ -506,13 +505,13 @@ async function handleImportJson() {
               data-testid="sync-webdav-password-hint"
               class="text-[11px] text-amber-600 leading-relaxed"
             >
-              비밀번호가 없어 동기화할 수 없습니다. "수정"을 눌러 비밀번호를 다시 입력해 주세요.
+              {{ t('sync.server.passwordMissingHint') }}
             </p>
             <p
               v-else-if="syncAccount.username && !syncAccount.rememberPassword"
               class="text-[11px] text-amber-600 leading-relaxed"
             >
-              비밀번호를 기억하지 않으므로 앱을 다시 시작하면 자동 동기화가 멈춥니다.
+              {{ t('sync.server.passwordSessionHint') }}
             </p>
             <div class="flex flex-wrap justify-end gap-1.5 pt-1">
               <button
@@ -523,7 +522,7 @@ async function handleImportJson() {
                 @click="startEditing"
               >
                 <Pencil class="w-3.5 h-3.5" />
-                <span>수정</span>
+                <span>{{ t('sync.server.edit') }}</span>
               </button>
               <button
                 type="button"
@@ -534,7 +533,7 @@ async function handleImportJson() {
                 @click="handleDisconnect"
               >
                 <Unlink class="w-3.5 h-3.5" />
-                <span>{{ confirmDisconnect ? '한 번 더 누르면 해제' : '연결 해제' }}</span>
+                <span>{{ confirmDisconnect ? t('sync.server.disconnectConfirm') : t('sync.server.disconnect') }}</span>
               </button>
             </div>
           </div>
@@ -548,7 +547,7 @@ async function handleImportJson() {
             @submit.prevent="handleSaveAccount"
           >
             <div>
-              <label class="block text-xs font-semibold mb-1.5 opacity-80" for="sync-webdav-url">서버 주소</label>
+              <label class="block text-xs font-semibold mb-1.5 opacity-80" for="sync-webdav-url">{{ t('sync.form.url') }}</label>
               <input
                 id="sync-webdav-url"
                 v-model="form.url"
@@ -564,7 +563,7 @@ async function handleImportJson() {
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label class="block text-xs font-semibold mb-1.5 opacity-80" for="sync-webdav-username">아이디</label>
+                <label class="block text-xs font-semibold mb-1.5 opacity-80" for="sync-webdav-username">{{ t('sync.server.username') }}</label>
                 <input
                   id="sync-webdav-username"
                   v-model="form.username"
@@ -573,13 +572,13 @@ async function handleImportJson() {
                   autocapitalize="off"
                   spellcheck="false"
                   autocomplete="off"
-                  placeholder="인증이 없으면 비워 두기"
+                  :placeholder="t('sync.form.usernamePlaceholder')"
                   class="w-full px-3 py-2.5 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500 select-text"
                   :style="{ borderColor: 'var(--ev-border)' }"
                 />
               </div>
               <div>
-                <label class="block text-xs font-semibold mb-1.5 opacity-80" for="sync-webdav-password">비밀번호</label>
+                <label class="block text-xs font-semibold mb-1.5 opacity-80" for="sync-webdav-password">{{ t('sync.server.password') }}</label>
                 <div class="relative">
                   <input
                     id="sync-webdav-password"
@@ -587,14 +586,14 @@ async function handleImportJson() {
                     data-testid="sync-webdav-password"
                     :type="showPassword ? 'text' : 'password'"
                     autocomplete="new-password"
-                    :placeholder="syncAccount && hasStoredPassword ? '바꾸지 않으려면 비워 두기' : ''"
+                    :placeholder="syncAccount && hasStoredPassword ? t('sync.form.passwordKeep') : ''"
                     class="ev-no-native-reveal w-full pl-3 pr-9 py-2.5 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500 select-text"
                     :style="{ borderColor: 'var(--ev-border)' }"
                   />
                   <button
                     type="button"
                     class="absolute inset-y-0 right-0 px-2.5 flex items-center opacity-60 hover:opacity-100"
-                    :aria-label="showPassword ? '비밀번호 숨기기' : '비밀번호 보기'"
+                    :aria-label="showPassword ? t('sync.form.hidePassword') : t('sync.form.showPassword')"
                     @click="showPassword = !showPassword"
                   >
                     <EyeOff v-if="showPassword" class="w-3.5 h-3.5" />
@@ -604,7 +603,7 @@ async function handleImportJson() {
               </div>
             </div>
             <div>
-              <label class="block text-xs font-semibold mb-1.5 opacity-80" for="sync-webdav-folder">동기화 폴더</label>
+              <label class="block text-xs font-semibold mb-1.5 opacity-80" for="sync-webdav-folder">{{ t('sync.form.folder') }}</label>
               <input
                 id="sync-webdav-folder"
                 v-model="form.folder"
@@ -617,14 +616,10 @@ async function handleImportJson() {
                 :style="{ borderColor: 'var(--ev-border)' }"
               />
               <p class="mt-1.5 text-[11px] opacity-60 leading-relaxed">
-                모든 기기에서 같은 서버·폴더를 지정하세요. 기기마다
-                <code>{{ form.folder || DEFAULT_WEBDAV_SYNC_FOLDER }}/sync-v2/devices/&lt;기기ID&gt;.json</code>
-                파일 하나에 읽기 위치(목차 위치 포함)·책갈피·읽는 책 정보를 저장하고, 다른 기기의 파일을 읽어
-                최신 위치를 합칩니다. 책은 파일 내용(SHA-256)으로 맞추므로 파일 이름이 달라도 됩니다.
+                {{ t('sync.form.folderHint', { path: `${form.folder || DEFAULT_WEBDAV_SYNC_FOLDER}/sync-v2/devices/<device-id>.json` }) }}
               </p>
               <p class="mt-1 text-[11px] opacity-60 leading-relaxed">
-                Synology 같은 NAS는 서버 최상위에 폴더를 만들 수 없으니 이미 있는 공유 폴더 안을 지정하세요
-                (예: <code>/home/easyviewer</code>, <code>/&lt;공유폴더&gt;/easyviewer</code>).
+                {{ t('sync.form.synologyHint', { example1: '/home/easyviewer', example2: '/<shared-folder>/easyviewer' }) }}
               </p>
             </div>
             <div class="space-y-1.5 text-xs">
@@ -636,9 +631,9 @@ async function handleImportJson() {
                   class="w-4 h-4 accent-indigo-600"
                 />
                 <span>
-                  비밀번호 기억
+                  {{ t('sync.form.remember') }}
                   <span class="opacity-65">
-                    ({{ hasSecureCredentialStore ? 'OS 키체인에 안전하게 저장' : '브라우저 저장소에 저장' }} · 자동 동기화에 필요)
+                    {{ t('sync.form.rememberWhere', { where: hasSecureCredentialStore ? t('sync.form.rememberKeychain') : t('sync.form.rememberBrowser') }) }}
                   </span>
                 </span>
               </label>
@@ -653,8 +648,7 @@ async function handleImportJson() {
                   class="mt-0.5 rounded border-gray-400"
                 />
                 <span>
-                  웹 브라우저에서는 OS 키체인을 쓸 수 없어 비밀번호가 브라우저 로컬 저장소(IndexedDB)에 보관됩니다.
-                  개인 기기에서만 사용함을 확인하고 동의합니다.
+                  {{ t('sync.form.webConsent') }}
                 </span>
               </label>
             </div>
@@ -674,7 +668,7 @@ async function handleImportJson() {
                 :style="{ borderColor: 'var(--ev-border)' }"
                 @click="cancelEditing"
               >
-                취소
+                {{ t('common.cancel') }}
               </button>
               <button
                 type="submit"
@@ -683,7 +677,7 @@ async function handleImportJson() {
                 class="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-xs font-semibold transition-colors"
               >
                 <Check class="w-3.5 h-3.5" />
-                <span>{{ syncAccount ? '저장하고 동기화' : '등록하고 동기화' }}</span>
+                <span>{{ syncAccount ? t('sync.form.saveAndSync') : t('sync.form.registerAndSync') }}</span>
               </button>
             </div>
           </form>
@@ -699,7 +693,7 @@ async function handleImportJson() {
                 data-testid="sync-auto-toggle"
                 class="w-4 h-4 accent-indigo-600"
               />
-              <span>자동 동기화 (앱 시작·읽기 위치 변경 30초 후·앱 전환 시)</span>
+              <span>{{ t('sync.autoSync') }}</span>
             </label>
             <button
               type="button"
@@ -709,13 +703,13 @@ async function handleImportJson() {
               @click="handleRunSync"
             >
               <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': bookStore.isSyncing }" />
-              <span>지금 동기화</span>
+              <span>{{ t('sync.syncNow') }}</span>
             </button>
           </div>
           <!-- Background auto-sync errors are not repeated here: opening this screen syncs again and
                shows the current error in the banner below. -->
           <p v-if="bookStore.lastSyncTime" class="text-[11px] opacity-60">
-            마지막 동기화: {{ formatTime(bookStore.lastSyncTime) }}
+            {{ t('sync.lastSync', { time: formatTime(bookStore.lastSyncTime) }) }}
           </p>
 
           <!-- Background book-file transfers (one at a time, in order) -->
@@ -725,13 +719,13 @@ async function handleImportJson() {
             class="p-3 rounded-xl border text-xs space-y-1.5"
             :style="{ borderColor: 'var(--ev-border)' }"
           >
-            <div class="font-semibold opacity-80">책 파일 전송 (백그라운드에서 한 개씩 차례로)</div>
+            <div class="font-semibold opacity-80">{{ t('sync.transfer.title') }}</div>
             <div v-if="bookStore.transfers.current" data-testid="transfer-current" class="flex items-center gap-1.5 min-w-0">
               <RefreshCw class="w-3.5 h-3.5 shrink-0 animate-spin text-indigo-500" />
               <span class="truncate">{{ transferVerb(bookStore.transfers.current.kind) }}: {{ bookStore.transfers.current.title }}</span>
             </div>
             <div v-if="transferWaiting.length > 0" data-testid="transfer-waiting" class="opacity-70">
-              대기 {{ transferWaiting.length }}개
+              {{ t('sync.transfer.waiting', { count: transferWaiting.length }) }}
               <template v-if="transferWaiting.length <= 3">
                 — {{ transferWaiting.map((j) => `${j.title} (${transferKindLabel(j.kind)})`).join(', ') }}
               </template>
@@ -742,8 +736,8 @@ async function handleImportJson() {
               class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-amber-500/10 border border-amber-500/25"
             >
               <span class="leading-relaxed">
-                오류로 잠시 멈춤 — {{ formatClock(bookStore.transfers.pausedUntil) }}에 다시 시도합니다.
-                <span class="opacity-70">({{ bookStore.transfers.lastError }})</span>
+                {{ t('sync.transfer.paused', { time: formatClock(bookStore.transfers.pausedUntil) }) }}
+                <span class="opacity-70">({{ localizeError(bookStore.transfers.lastError) }})</span>
               </span>
               <button
                 type="button"
@@ -752,13 +746,13 @@ async function handleImportJson() {
                 :style="{ borderColor: 'var(--ev-border)' }"
                 @click="bookStore.retryTransfersNow()"
               >
-                지금 다시 시도
+                {{ t('sync.transfer.retryNow') }}
               </button>
             </div>
             <ul v-if="bookStore.transfers.history.length > 0" data-testid="transfer-history" class="space-y-0.5 opacity-70">
               <li v-for="event in bookStore.transfers.history.slice(0, 4)" :key="`${event.at}-${event.title}`" class="truncate">
                 <span :class="event.ok ? 'text-emerald-500' : 'text-rose-500'">{{ event.ok ? '✓' : '✕' }}</span>
-                {{ event.title }} — {{ event.message }}
+                {{ event.title }} — {{ localizeError(event.message) }}
               </li>
             </ul>
           </div>
@@ -777,7 +771,7 @@ async function handleImportJson() {
             <span>
               {{
                 pendingConsentPrompt.kind === 'private'
-                  ? `사설 네트워크(${pendingConsentPrompt.origin}) 동기화 서버 연결을 신뢰하고 허용하시겠습니까?`
+                  ? t('sync.consent.private', { origin: pendingConsentPrompt.origin })
                   : describeTlsConsent(pendingConsentPrompt)
               }}
             </span>
@@ -788,7 +782,7 @@ async function handleImportJson() {
                 class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
                 @click="approveSyncConsent"
               >
-                신뢰하고 다시 시도
+                {{ t('sync.consent.trustRetry') }}
               </button>
             </div>
           </div>
@@ -822,7 +816,7 @@ async function handleImportJson() {
           }"
         >
           <div v-if="bookStore.syncDevices.length > 0">
-            <h3 class="text-xs font-semibold opacity-80 mb-2">동기화된 기기</h3>
+            <h3 class="text-xs font-semibold opacity-80 mb-2">{{ t('sync.devices.title') }}</h3>
             <ul class="space-y-1.5">
               <li
                 v-for="device in bookStore.syncDevices"
@@ -832,7 +826,7 @@ async function handleImportJson() {
                 <span class="flex items-center gap-1.5 min-w-0">
                   <Smartphone class="w-3.5 h-3.5 shrink-0 opacity-70" />
                   <span class="truncate">{{ device.deviceLabel }}</span>
-                  <span v-if="device.isThisDevice" class="text-[10px] px-1.5 py-0.5 rounded-md bg-indigo-500/15 text-indigo-500 font-semibold shrink-0">이 기기</span>
+                  <span v-if="device.isThisDevice" class="text-[10px] px-1.5 py-0.5 rounded-md bg-indigo-500/15 text-indigo-500 font-semibold shrink-0">{{ t('sync.devices.thisDevice') }}</span>
                 </span>
                 <span class="opacity-60 shrink-0">{{ formatTime(device.updatedAt) }}</span>
               </li>
@@ -840,11 +834,9 @@ async function handleImportJson() {
           </div>
 
           <div v-if="bookStore.remoteOnlyBooks.length > 0">
-            <h3 class="text-xs font-semibold opacity-80 mb-1">다른 기기에서 읽는 중 (이 기기에 없는 책)</h3>
+            <h3 class="text-xs font-semibold opacity-80 mb-1">{{ t('sync.remote.title') }}</h3>
             <p class="text-[11px] opacity-60 mb-2 leading-relaxed">
-              받을 책을 골라 "선택한 책 받기"를 누르면 서재에 추가되고, 다른 기기에서 읽던 위치부터 바로
-              이어 읽습니다. 필요 없는 책(예: 편수가 적은 옛 버전)은 "모든 기기에서 삭제"로 한 번에 지울 수
-              있습니다.
+              {{ t('sync.remote.hint') }}
             </p>
             <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
               <label class="flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
@@ -855,7 +847,7 @@ async function handleImportJson() {
                   :checked="allSelected"
                   @change="toggleSelectAll"
                 />
-                <span>전체 선택 ({{ bookStore.remoteOnlyBooks.length }}권)</span>
+                <span>{{ t('sync.remote.selectAll', { count: bookStore.remoteOnlyBooks.length }) }}</span>
               </label>
               <div class="flex flex-wrap items-center gap-1.5">
               <button
@@ -871,8 +863,8 @@ async function handleImportJson() {
                 <span>
                   {{
                     confirmDeleteEverywhere
-                      ? `한 번 더 누르면 ${selectedKeys.length}권 삭제`
-                      : `모든 기기에서 삭제 (${selectedKeys.length})`
+                      ? t('sync.remote.deleteConfirm', { count: selectedKeys.length })
+                      : t('sync.remote.deleteEverywhere', { count: selectedKeys.length })
                   }}
                 </span>
               </button>
@@ -884,13 +876,12 @@ async function handleImportJson() {
                 @click="handleDownloadSelected"
               >
                 <Download class="w-3.5 h-3.5" />
-                <span>선택한 {{ selectedDownloadable.length }}권 받기</span>
+                <span>{{ t('sync.remote.downloadSelected', { count: selectedDownloadable.length }) }}</span>
               </button>
               </div>
             </div>
             <p v-if="confirmDeleteEverywhere" class="mb-2 text-[11px] text-rose-500 leading-relaxed">
-              선택한 책이 이 책을 가진 모든 기기의 서재에서 다음 동기화 때 삭제되고, 동기화 서버(NAS)의 책
-              파일도 삭제됩니다. 되돌릴 수 없습니다.
+              {{ t('sync.remote.deleteWarning') }}
             </p>
             <ul class="space-y-2" data-testid="sync-remote-only-list">
               <li
@@ -921,10 +912,10 @@ async function handleImportJson() {
                   </div>
                   <div v-if="item.location || item.bookmarkCount > 0" class="opacity-60 truncate">
                     <template v-if="item.location">
-                      {{ item.deviceLabel || '다른 기기' }} {{ formatTime(item.location.updatedAt) }}
+                      {{ item.deviceLabel || t('sync.remote.otherDevice') }} {{ formatTime(item.location.updatedAt) }}
                     </template>
                     <template v-if="item.location && item.bookmarkCount > 0"> · </template>
-                    <template v-if="item.bookmarkCount > 0">책갈피 {{ item.bookmarkCount }}개</template>
+                    <template v-if="item.bookmarkCount > 0">{{ t('sync.remote.bookmarkCount', { count: item.bookmarkCount }) }}</template>
                   </div>
                   <div
                     v-if="!item.fileOnServer"
@@ -933,8 +924,8 @@ async function handleImportJson() {
                   >
                     {{
                       item.info.fileSize > MAX_BOOK_UPLOAD_BYTES
-                        ? '파일이 64MB보다 커서 서버에 올리지 않습니다. 같은 파일을 직접 추가해 주세요.'
-                        : '아직 서버에 파일이 없습니다. 이 책을 읽은 기기에서 동기화하면 올라옵니다.'
+                        ? t('sync.remote.tooLarge')
+                        : t('sync.remote.noFile')
                     }}
                   </div>
                 </div>
@@ -947,7 +938,7 @@ async function handleImportJson() {
                     v-if="queuedDownloads.get(item.info.syncKey) === 'running'"
                     class="w-3.5 h-3.5 animate-spin"
                   />
-                  {{ queuedDownloads.get(item.info.syncKey) === 'running' ? '받는 중' : '받기 대기' }}
+                  {{ queuedDownloads.get(item.info.syncKey) === 'running' ? t('sync.transfer.downloading') : t('sync.remote.waiting') }}
                 </span>
                 </label>
               </li>
@@ -990,11 +981,11 @@ async function handleImportJson() {
         >
           <summary class="cursor-pointer select-none text-xs font-semibold opacity-80 list-none [&::-webkit-details-marker]:hidden flex items-center gap-1.5">
             <ChevronRight class="w-3.5 h-3.5 transition-transform group-open:rotate-90" />
-            <span>수동 백업 (JSON 내보내기 / 가져오기)</span>
+            <span>{{ t('sync.snapshot.title') }}</span>
           </summary>
           <div class="mt-3 space-y-3">
           <p class="text-[11px] opacity-60 leading-relaxed">
-            WebDAV 동기화를 쓰면 필요 없습니다. 서버 없이 두 기기 사이에 읽은 위치를 직접 옮기거나 백업할 때만 쓰세요.
+            {{ t('sync.snapshot.hint') }}
           </p>
           <div class="flex flex-wrap items-center justify-end gap-2">
             <div class="flex items-center gap-1.5">
@@ -1006,7 +997,7 @@ async function handleImportJson() {
               >
                 <Check v-if="copied" class="w-3.5 h-3.5 text-emerald-500" />
                 <Upload v-else class="w-3.5 h-3.5" />
-                <span>{{ copied ? '복사됨' : '내보내기' }}</span>
+                <span>{{ copied ? t('sync.snapshot.copiedShort') : t('sync.snapshot.export') }}</span>
               </button>
               <button
                 type="button"
@@ -1017,7 +1008,7 @@ async function handleImportJson() {
                 @click="handleImportJson"
               >
                 <Download class="w-3.5 h-3.5" />
-                <span>가져와서 병합</span>
+                <span>{{ t('sync.snapshot.import') }}</span>
               </button>
             </div>
           </div>
@@ -1025,7 +1016,7 @@ async function handleImportJson() {
             v-model="syncSnapshotJson"
             data-testid="snapshot-json"
             rows="6"
-            placeholder="내보내기를 누르면 이 기기의 읽은 위치(목차 위치 포함)와 책갈피가 JSON으로 나옵니다. 다른 기기의 이 칸에 붙여넣고 '가져와서 병합'을 누르면 더 최신 위치만 반영됩니다. 책은 파일 내용으로 맞추므로 파일 이름이 달라도 됩니다."
+            :placeholder="t('sync.snapshot.placeholder')"
             class="w-full p-3 rounded-xl border text-xs font-mono bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500 select-text"
             :style="{ borderColor: 'var(--ev-border)' }"
           />

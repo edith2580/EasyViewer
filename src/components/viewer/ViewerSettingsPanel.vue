@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useSettingsStore } from '@/stores/useSettingsStore'
+import { t } from '@/i18n'
 import type { BookFormat, FontFamilyOption, ThemeMode, ViewMode } from '@/types'
 import {
   ArrowLeft,
@@ -32,23 +33,23 @@ const settingsStore = useSettingsStore()
 
 const customTocRuleCount = computed(() => (settingsStore.settings.txtTocRules ?? []).length)
 
-const viewModes: Array<{ value: ViewMode; label: string }> = [
-  { value: 'scroll', label: '세로 스크롤' },
-  { value: 'paginated', label: '가로 페이지 넘김' }
-]
+const viewModes = computed<Array<{ value: ViewMode; label: string }>>(() => [
+  { value: 'scroll', label: t('viewer.mode.scroll') },
+  { value: 'paginated', label: t('viewer.mode.paginated') }
+])
 
-const themes: Array<{ value: ThemeMode; label: string; bgClass: string }> = [
-  { value: 'light', label: '라이트', bgClass: 'bg-white text-slate-900 border-slate-300' },
-  { value: 'sepia', label: '세피아', bgClass: 'bg-[#f4ecd8] text-[#433422] border-[#d6c3a5]' },
-  { value: 'dark', label: '다크', bgClass: 'bg-black text-slate-100 border-slate-700' }
-]
+const themes = computed<Array<{ value: ThemeMode; label: string; bgClass: string }>>(() => [
+  { value: 'light', label: t('viewer.theme.light'), bgClass: 'bg-white text-slate-900 border-slate-300' },
+  { value: 'sepia', label: t('viewer.theme.sepia'), bgClass: 'bg-[#f4ecd8] text-[#433422] border-[#d6c3a5]' },
+  { value: 'dark', label: t('viewer.theme.dark'), bgClass: 'bg-black text-slate-100 border-slate-700' }
+])
 
-const fonts: Array<{ value: FontFamilyOption; label: string; previewClass: string }> = [
-  { value: 'sans', label: '고딕 (Pretendard)', previewClass: 'font-sans' },
-  { value: 'serif', label: '명조 (나눔명조)', previewClass: 'font-serif' },
-  { value: 'mono', label: '코딩 (고정폭)', previewClass: 'font-mono' },
-  { value: 'system', label: '시스템 기본', previewClass: 'font-sans' }
-]
+const fonts = computed<Array<{ value: FontFamilyOption; label: string; previewClass: string }>>(() => [
+  { value: 'sans', label: t('viewer.font.sans'), previewClass: 'font-sans' },
+  { value: 'serif', label: t('viewer.font.serif'), previewClass: 'font-serif' },
+  { value: 'mono', label: t('viewer.font.mono'), previewClass: 'font-mono' },
+  { value: 'system', label: t('viewer.font.system'), previewClass: 'font-sans' }
+])
 
 const previewFontFamily = computed(() => {
   const map: Record<FontFamilyOption, string> = {
@@ -86,8 +87,8 @@ const previewFontFamily = computed(() => {
           type="button"
           class="p-2 rounded-xl border flex items-center justify-center hover:border-indigo-500 active:scale-95 transition-all shrink-0"
           :style="{ borderColor: 'var(--ev-border)' }"
-          title="닫기"
-          aria-label="닫기"
+          :title="t('common.close')"
+          :aria-label="t('common.close')"
           @click="emit('close')"
         >
           <ArrowLeft class="w-4 h-4" />
@@ -98,7 +99,7 @@ const previewFontFamily = computed(() => {
         </div>
 
         <div class="min-w-0">
-          <h2 class="text-base font-extrabold tracking-tight truncate">뷰어 보기 옵션</h2>
+          <h2 class="text-base font-extrabold tracking-tight truncate">{{ t('viewer.title') }}</h2>
         </div>
       </div>
 
@@ -106,11 +107,11 @@ const previewFontFamily = computed(() => {
         type="button"
         class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold hover:border-indigo-500 active:scale-95 transition-all shrink-0"
         :style="{ borderColor: 'var(--ev-border)' }"
-        title="기본값 초기화"
+        :title="t('viewer.resetTooltip')"
         @click="settingsStore.resetSettings()"
       >
         <RotateCcw class="w-3.5 h-3.5" />
-        <span>초기화</span>
+        <span>{{ t('viewer.reset') }}</span>
       </button>
     </header>
 
@@ -139,9 +140,9 @@ const previewFontFamily = computed(() => {
               borderColor: 'var(--ev-border)'
             }"
           >
-            <span>미리보기</span>
+            <span>{{ t('viewer.preview') }}</span>
             <span class="font-mono">
-              {{ settingsStore.settings.fontSize }}px · 줄간격 {{ settingsStore.settings.lineHeight.toFixed(2) }} · 여백 {{ settingsStore.settings.pageMargin }}px
+              {{ t('viewer.previewStats', { size: settingsStore.settings.fontSize, lineHeight: settingsStore.settings.lineHeight.toFixed(2), margin: settingsStore.settings.pageMargin }) }}
             </span>
           </div>
           <div
@@ -157,7 +158,7 @@ const previewFontFamily = computed(() => {
             }"
           >
             <p class="break-words">
-              바람이 지나간 자리에 잔잔한 물결이 남았다. EasyViewer에서 편안한 글꼴과 여백으로 문서를 읽어 보세요.
+              {{ t('viewer.previewText') }}
             </p>
           </div>
         </section>
@@ -173,7 +174,7 @@ const previewFontFamily = computed(() => {
           <!-- 보기 모드 (세로 스크롤 / 가로 페이지 넘김) -->
           <div>
             <label class="block text-xs font-semibold uppercase tracking-wider mb-2.5 opacity-75">
-              페이지 넘김 방식
+              {{ t('viewer.pageMode') }}
             </label>
             <div class="grid grid-cols-2 gap-2.5">
               <button
@@ -198,7 +199,7 @@ const previewFontFamily = computed(() => {
           <!-- 테마 (라이트 / 세피아 / 다크 모드) -->
           <div>
             <label class="block text-xs font-semibold uppercase tracking-wider mb-2.5 opacity-75">
-              컬러 테마
+              {{ t('viewer.colorTheme') }}
             </label>
             <div class="grid grid-cols-3 gap-2.5">
               <button
@@ -234,7 +235,7 @@ const previewFontFamily = computed(() => {
           <!-- 글꼴 종류 -->
           <div>
             <label class="block text-xs font-semibold uppercase tracking-wider mb-2.5 opacity-75">
-              글꼴 종류
+              {{ t('viewer.fontFamily') }}
             </label>
             <div class="grid grid-cols-2 gap-2.5">
               <button
@@ -258,7 +259,7 @@ const previewFontFamily = computed(() => {
           <!-- 글자 크기 -->
           <div>
             <div class="flex items-center justify-between mb-2">
-              <label class="text-xs font-semibold uppercase tracking-wider opacity-75">글자 크기</label>
+              <label class="text-xs font-semibold uppercase tracking-wider opacity-75">{{ t('viewer.fontSize') }}</label>
               <span class="text-xs font-mono font-semibold">{{ settingsStore.settings.fontSize }}px</span>
             </div>
             <div class="flex items-center gap-3">
@@ -291,7 +292,7 @@ const previewFontFamily = computed(() => {
           <!-- 줄 간격 -->
           <div>
             <div class="flex items-center justify-between mb-2">
-              <label class="text-xs font-semibold uppercase tracking-wider opacity-75">줄 간격</label>
+              <label class="text-xs font-semibold uppercase tracking-wider opacity-75">{{ t('viewer.lineHeight') }}</label>
               <span class="text-xs font-mono font-semibold">{{ settingsStore.settings.lineHeight.toFixed(2) }}</span>
             </div>
             <div class="flex items-center gap-3">
@@ -324,7 +325,7 @@ const previewFontFamily = computed(() => {
           <!-- 페이지 여백 -->
           <div>
             <div class="flex items-center justify-between mb-2">
-              <label class="text-xs font-semibold uppercase tracking-wider opacity-75">좌우 여백</label>
+              <label class="text-xs font-semibold uppercase tracking-wider opacity-75">{{ t('viewer.margin') }}</label>
               <span class="text-xs font-mono font-semibold">{{ settingsStore.settings.pageMargin }}px</span>
             </div>
             <input
@@ -358,9 +359,9 @@ const previewFontFamily = computed(() => {
                 <ListTree class="w-4 h-4" />
               </span>
               <span class="min-w-0">
-                <span class="block text-sm font-bold">목차 패턴 추가</span>
+                <span class="block text-sm font-bold">{{ t('viewer.tocPatterns') }}</span>
                 <span class="block text-xs opacity-60 mt-0.5">
-                  등록됨 {{ customTocRuleCount }}개<template v-if="typeof tocCount === 'number'"> · 인식된 목차 {{ tocCount }}개</template>
+                  {{ t('viewer.tocPatternsCount', { count: customTocRuleCount }) }}<template v-if="typeof tocCount === 'number'"> · {{ t('viewer.tocDetected', { count: tocCount }) }}</template>
                 </span>
               </span>
             </span>

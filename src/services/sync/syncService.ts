@@ -1,4 +1,5 @@
 import type { BookmarkItem, ReadingLocation } from '@/types'
+import { t } from '@/i18n'
 import { platformStorage } from '@/services/storage/platformAdapter'
 
 /**
@@ -90,7 +91,7 @@ export function sanitizeBookmarks(raw: unknown): Record<string, BookmarkItem[]> 
         bookId,
         locator: item.locator,
         percentage: clampPercentage(item.percentage),
-        title: boundedString(item.title, MAX_TEXT_LENGTH) || '책갈피',
+        title: boundedString(item.title, MAX_TEXT_LENGTH) || t('bookmark.defaultTitle'),
         excerpt: boundedString(item.excerpt, MAX_TEXT_LENGTH) ?? '',
         createdAt
       })

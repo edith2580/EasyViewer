@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 import type { FontFamilyOption, ThemeMode, TxtTocPatternRule, ViewerSettings, ViewMode } from '@/types'
 import { platformStorage } from '@/services/storage/platformAdapter'
+import { AUTO_LANGUAGE, setLanguagePreference } from '@/i18n'
 
 const SETTINGS_STORAGE_KEY = 'viewer_settings_v2'
 
@@ -17,7 +18,8 @@ const DEFAULT_SETTINGS: ViewerSettings = {
   syncWebDavUsername: '',
   syncWebDavRememberPassword: true,
   syncWebDavFolder: '/home/easyviewer',
-  txtTocRules: []
+  txtTocRules: [],
+  language: AUTO_LANGUAGE
 }
 
 export const useSettingsStore = defineStore('settings', () => {
@@ -45,7 +47,14 @@ export const useSettingsStore = defineStore('settings', () => {
       txtTocRules: Array.isArray(saved.txtTocRules) ? saved.txtTocRules : []
     }
     applyGlobalThemeClass(settings.value.theme)
+    setLanguagePreference(settings.value.language)
     isLoaded.value = true
+  }
+
+  /** `auto` (system language) or a language code. */
+  function setLanguage(code: string) {
+    settings.value.language = code || AUTO_LANGUAGE
+    setLanguagePreference(settings.value.language)
   }
 
   let lastAppliedKey: string | null = null
@@ -186,6 +195,7 @@ export const useSettingsStore = defineStore('settings', () => {
   function resetSettings() {
     settings.value = { ...DEFAULT_SETTINGS, txtTocRules: [] }
     applyGlobalThemeClass(settings.value.theme)
+    setLanguagePreference(settings.value.language)
   }
 
   watch(
@@ -220,6 +230,7 @@ export const useSettingsStore = defineStore('settings', () => {
     addTxtTocRule,
     toggleTxtTocRule,
     removeTxtTocRule,
+    setLanguage,
     resetSettings
   }
 })

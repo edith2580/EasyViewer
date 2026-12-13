@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 import type { BookmarkItem, SearchResultItem, TocItem } from '@/types'
+import { currentLanguage, t } from '@/i18n'
 import {
   ListTree,
   Bookmark,
@@ -80,7 +81,7 @@ watch(
 
 function formatDate(ts: number): string {
   const d = new Date(ts)
-  return d.toLocaleDateString('ko-KR', {
+  return d.toLocaleDateString(currentLanguage.value, {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
@@ -121,7 +122,7 @@ function formatDate(ts: number): string {
             @click="emit('update:activeTab', 'toc')"
           >
             <ListTree class="w-3.5 h-3.5" />
-            <span>목차 ({{ toc.length }})</span>
+            <span>{{ t('drawer.toc', { count: toc.length }) }}</span>
           </button>
 
           <button
@@ -135,7 +136,7 @@ function formatDate(ts: number): string {
             @click="emit('update:activeTab', 'bookmarks')"
           >
             <Bookmark class="w-3.5 h-3.5" />
-            <span>책갈피 ({{ bookmarks.length }})</span>
+            <span>{{ t('drawer.bookmarks', { count: bookmarks.length }) }}</span>
           </button>
 
           <button
@@ -149,7 +150,7 @@ function formatDate(ts: number): string {
             @click="emit('update:activeTab', 'search')"
           >
             <Search class="w-3.5 h-3.5" />
-            <span>통합 검색</span>
+            <span>{{ t('drawer.search') }}</span>
           </button>
         </div>
 
@@ -169,7 +170,7 @@ function formatDate(ts: number): string {
           class="h-60 flex flex-col items-center justify-center text-center px-6 opacity-60 text-sm"
         >
           <ListTree class="w-8 h-8 mb-2 opacity-50" />
-          <p>표시할 목차 정보가 없습니다.</p>
+          <p>{{ t('drawer.noToc') }}</p>
         </div>
 
         <template v-for="item in toc" :key="item.id">
@@ -213,7 +214,7 @@ function formatDate(ts: number): string {
             @click="emit('add-bookmark')"
           >
             <BookmarkPlus class="w-4 h-4" />
-            <span>현재 읽는 위치 책갈피 추가</span>
+            <span>{{ t('drawer.addBookmark') }}</span>
           </button>
         </div>
 
@@ -223,7 +224,7 @@ function formatDate(ts: number): string {
             class="h-60 flex flex-col items-center justify-center text-center px-6 opacity-60 text-sm"
           >
             <Bookmark class="w-8 h-8 mb-2 opacity-50" />
-            <p>저장된 책갈피가 없습니다.<br />상단 버튼을 눌러 중요한 구절을 기록해 보세요.</p>
+            <p>{{ t('drawer.noBookmarks') }}<br />{{ t('drawer.noBookmarksHint') }}</p>
           </div>
 
           <div
@@ -244,7 +245,7 @@ function formatDate(ts: number): string {
                 <button
                   type="button"
                   class="p-1 rounded-md opacity-60 hover:opacity-100 hover:text-red-500"
-                  title="책갈피 삭제"
+                  :title="t('drawer.deleteBookmark')"
                   @click.stop="emit('remove-bookmark', bm.id)"
                 >
                   <Trash2 class="w-3.5 h-3.5" />
@@ -272,7 +273,7 @@ function formatDate(ts: number): string {
               id="ev-unified-search-input"
               v-model="searchQuery"
               type="text"
-              placeholder="본문 키워드 입력 후 Enter..."
+              :placeholder="t('drawer.searchPlaceholder')"
               class="w-full pl-9 pr-3 py-2 rounded-xl text-sm border bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500"
               :style="{ borderColor: 'var(--ev-border)' }"
             />
@@ -282,7 +283,7 @@ function formatDate(ts: number): string {
             :disabled="isSearching || !searchQuery.trim()"
             class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-xs font-semibold shrink-0 transition-colors"
           >
-            검색
+            {{ t('drawer.searchButton') }}
           </button>
         </form>
 
@@ -292,7 +293,7 @@ function formatDate(ts: number): string {
             class="h-52 flex flex-col items-center justify-center gap-2 opacity-75 text-sm"
           >
             <Loader2 class="w-6 h-6 animate-spin text-indigo-500" />
-            <span>문서 전체에서 검색 중입니다...</span>
+            <span>{{ t('drawer.searching') }}</span>
           </div>
 
           <div
@@ -300,12 +301,12 @@ function formatDate(ts: number): string {
             class="h-52 flex flex-col items-center justify-center text-center px-6 opacity-60 text-sm"
           >
             <Search class="w-8 h-8 mb-2 opacity-50" />
-            <p>찾으실 단어나 문장을 입력해 주세요.<br />(TXT / EPUB 본문 통합 검색)</p>
+            <p>{{ t('drawer.searchEmpty') }}<br />{{ t('drawer.searchEmptyHint') }}</p>
           </div>
 
           <template v-else>
             <div class="px-1 py-1 text-xs font-semibold opacity-70">
-              검색 결과 총 {{ searchResults.length }}건
+              {{ t('drawer.searchCount', { count: searchResults.length }) }}
             </div>
             <button
               v-for="hit in searchResults"
@@ -317,7 +318,7 @@ function formatDate(ts: number): string {
             >
               <div class="flex items-center justify-between text-xs mb-1">
                 <span class="font-semibold text-indigo-600 dark:text-indigo-400 truncate">
-                  {{ hit.chapterTitle || '본문' }}
+                  {{ hit.chapterTitle || t('reader.body') }}
                 </span>
                 <span v-if="typeof hit.percentage === 'number'" class="font-mono opacity-60">
                   {{ hit.percentage.toFixed(1) }}%

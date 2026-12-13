@@ -1,4 +1,5 @@
 import { isTauriEnv } from '@/services/storage/platformAdapter'
+import { t } from '@/i18n'
 import {
   isSupportedBookFileName,
   MAX_LOCAL_BOOK_BYTES,
@@ -36,10 +37,10 @@ async function readBrowserFileBuffer(file: File): Promise<ArrayBuffer> {
       if (reader.result instanceof ArrayBuffer) {
         resolve(reader.result)
       } else {
-        reject(new Error('파일 데이터를 ArrayBuffer로 읽을 수 없습니다.'))
+        reject(new Error(t('file.readBufferFailed')))
       }
     }
-    reader.onerror = () => reject(reader.error || new Error('파일 읽기 실패'))
+    reader.onerror = () => reject(reader.error || new Error(t('file.readFailed')))
     reader.readAsArrayBuffer(file)
   })
 }
@@ -65,7 +66,7 @@ export class PlatformDragDropService implements PlatformDragDropPort {
             for (const fullPath of payload.paths) {
               const fileName = platformPath.basename(fullPath)
               if (!isSupportedBookFileName(fileName)) {
-                handlers.onError?.(new Error(`지원하지 않는 파일 형식입니다: ${fileName}`))
+                handlers.onError?.(new Error(t('file.unsupported', { name: fileName })))
                 continue
               }
               try {
@@ -125,12 +126,12 @@ export class PlatformDragDropService implements PlatformDragDropPort {
       const items: DroppedBookInput[] = []
       for (const file of Array.from(fileList)) {
         if (!isSupportedBookFileName(file.name)) {
-          handlers.onError?.(new Error(`지원하지 않는 파일 형식입니다: ${file.name}`))
+          handlers.onError?.(new Error(t('file.unsupported', { name: file.name })))
           continue
         }
         if (file.size > MAX_LOCAL_BOOK_BYTES) {
           handlers.onError?.(
-            new Error(`허용된 최대 도서 파일 크기(256 MB)를 초과했습니다: ${file.name}`)
+            new Error(t('file.tooLarge', { name: file.name }))
           )
           continue
         }

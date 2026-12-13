@@ -54,6 +54,9 @@
     "iOS": {
       "minimumSystemVersion": "15.0",
       "developmentTeam": "GMXNVH8YU9"
+    },
+    "resources": {
+      "languages/*.json": "languages/"
     }
   }
 }

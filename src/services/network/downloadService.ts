@@ -1,4 +1,5 @@
 import type { BookFormat } from '@/types'
+import { t } from '@/i18n'
 import { MAX_REMOTE_RESPONSE_BYTES, remoteFetch } from '@/services/network/remoteFetch'
 
 export interface DownloadProgress {
@@ -45,7 +46,7 @@ export function extractFilenameFromUrl(url: string, format: BookFormat): string 
   } catch {
     // Fallback
   }
-  return `네트워크 문서 (${format.toUpperCase()})`
+  return t('download.networkDocument', { format: format.toUpperCase() })
 }
 
 /**
@@ -57,7 +58,7 @@ export async function downloadRemoteBook(
 ): Promise<DownloadedFileResult> {
   const trimmedUrl = url.trim()
   if (!trimmedUrl.startsWith('http://') && !trimmedUrl.startsWith('https://')) {
-    throw new Error('유효한 HTTP/HTTPS URL을 입력해 주세요.')
+    throw new Error(t('download.invalidUrl'))
   }
 
   const response = await remoteFetch(trimmedUrl, {
@@ -66,14 +67,14 @@ export async function downloadRemoteBook(
   })
 
   if (!response.ok) {
-    throw new Error(`파일 다운로드 실패 (HTTP ${response.status})`)
+    throw new Error(t('download.httpFailed', { status: response.status }))
   }
 
   const contentType = response.headers.get('content-type') || ''
   const contentLengthHeader = response.headers.get('content-length')
   const totalBytes = contentLengthHeader ? parseInt(contentLengthHeader, 10) : 0
   if (totalBytes > MAX_REMOTE_RESPONSE_BYTES) {
-    throw new Error('원격 파일 크기가 허용 상한(256 MiB)을 초과했습니다.')
+    throw new Error(t('download.tooLarge'))
   }
 
   if (response.body && typeof response.body.getReader === 'function') {
@@ -88,7 +89,7 @@ export async function downloadRemoteBook(
         loadedBytes += value.byteLength
         if (loadedBytes > MAX_REMOTE_RESPONSE_BYTES) {
           await reader.cancel().catch(() => {})
-          throw new Error('원격 파일 크기가 허용 상한(256 MiB)을 초과했습니다.')
+          throw new Error(t('download.tooLarge'))
         }
         chunks.push(value)
         const percent = totalBytes > 0 ? Math.min(99, Math.round((loadedBytes / totalBytes) * 100)) : 50

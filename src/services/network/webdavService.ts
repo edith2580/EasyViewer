@@ -1,6 +1,7 @@
 import type { BookFormat, WebDavConnection, WebDavItem } from '@/types'
 import { isTauriEnv, platformStorage } from '@/services/storage/platformAdapter'
 import { platformCredential } from '@/services/platform/credentialService'
+import { t } from '@/i18n'
 import { MAX_REMOTE_RESPONSE_BYTES, remoteFetch } from '@/services/network/remoteFetch'
 import {
   extractFilenameFromUrl,
@@ -41,7 +42,7 @@ export function buildWebDavTargetUrl(
   if (cleanSub) {
     const segments = cleanSub.split('/').filter(Boolean)
     if (segments.some((seg) => seg === '..' || seg === '.')) {
-      throw new Error('WebDAV 경로에 허용되지 않은 상위 이동(..) 세그먼트가 포함되어 있습니다.')
+      throw new Error(t('webdav.traversal'))
     }
     const encodedSegments = segments
       .map((seg) => encodeURIComponent(decodeURIComponent(seg)))
@@ -301,10 +302,10 @@ export async function listWebDavDirectory(
   })
 
   if (response.status === 401 || response.status === 403) {
-    throw new Error(`WebDAV 인증 실패 (HTTP ${response.status}): 아이디 또는 비밀번호를 확인해 주세요.`)
+    throw new Error(t('webdav.authFailed', { status: response.status }))
   }
   if (!response.ok && response.status !== 207) {
-    throw new Error(`WebDAV 서버 응답 오류 (HTTP ${response.status})`)
+    throw new Error(t('webdav.serverError', { status: response.status }))
   }
 
   const xmlText = await response.text()
@@ -335,19 +336,19 @@ export async function downloadWebDavFile(
   })
 
   if (!response.ok) {
-    throw new Error(`WebDAV 파일 다운로드 실패 (HTTP ${response.status})`)
+    throw new Error(t('webdav.downloadFailed', { status: response.status }))
   }
 
   const contentType = response.headers.get('content-type') || ''
   const contentLengthHeader = response.headers.get('content-length')
   const totalBytes = contentLengthHeader ? parseInt(contentLengthHeader, 10) : 0
   if (totalBytes > MAX_REMOTE_RESPONSE_BYTES) {
-    throw new Error('원격 파일 크기가 허용 상한(256 MiB)을 초과했습니다.')
+    throw new Error(t('download.tooLarge'))
   }
 
   const buffer = await response.arrayBuffer()
   if (buffer.byteLength > MAX_REMOTE_RESPONSE_BYTES) {
-    throw new Error('원격 파일 크기가 허용 상한(256 MiB)을 초과했습니다.')
+    throw new Error(t('download.tooLarge'))
   }
 
   onProgress?.({

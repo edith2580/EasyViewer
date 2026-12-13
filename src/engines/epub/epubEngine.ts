@@ -1,4 +1,5 @@
 import ePub, { EpubCFI, type Book, type NavItem, type Rendition } from 'epubjs'
+import { t } from '@/i18n'
 import JSZip from 'jszip'
 import type { SearchResultItem, TocItem, ViewerSettings } from '@/types'
 import { getStableScrollManager } from './stableScrollManager'
@@ -147,7 +148,7 @@ export async function validateEpubArchiveBounds(buffer: ArrayBuffer): Promise<vo
   const entries = Object.values(zip.files)
   if (entries.length > MAX_EPUB_ZIP_ENTRIES) {
     throw new Error(
-      `EPUB 아카이브 엔트리 수(${entries.length})가 허용 상한(${MAX_EPUB_ZIP_ENTRIES}개)을 초과했습니다.`
+      t('epub.tooManyEntries', { count: entries.length, max: MAX_EPUB_ZIP_ENTRIES })
     )
   }
 
@@ -161,15 +162,15 @@ export async function validateEpubArchiveBounds(buffer: ArrayBuffer): Promise<vo
     const compressed = Number(dataMeta?.compressedSize ?? 0)
     if (uncompressed > MAX_EPUB_SINGLE_ENTRY_BYTES) {
       throw new Error(
-        `EPUB 아카이브 단일 파일 크기가 허용 상한(128 MiB)을 초과했습니다: ${entry.name}`
+        t('epub.entryTooLarge', { name: entry.name })
       )
     }
     if (compressed > 0 && uncompressed > 32 * 1024 * 1024 && uncompressed / compressed > 300) {
-      throw new Error(`EPUB 아카이브 압축률이 비정상적으로 높습니다: ${entry.name}`)
+      throw new Error(t('epub.suspiciousRatio', { name: entry.name }))
     }
     totalUncompressed += uncompressed
     if (totalUncompressed > MAX_EPUB_UNCOMPRESSED_BYTES) {
-      throw new Error('EPUB 아카이브 비압축 총 용량이 허용 상한(256 MiB)을 초과했습니다.')
+      throw new Error(t('epub.tooLarge'))
     }
   }
 }
@@ -514,8 +515,8 @@ export class EpubViewerEngine {
     }
 
     return {
-      title: metadata?.title || '제목 없는 EPUB',
-      author: metadata?.creator || '작자 미상',
+      title: metadata?.title || t('book.untitledEpub'),
+      author: metadata?.creator || t('book.unknownAuthor'),
       toc: this.tocList
     }
   }
@@ -1094,7 +1095,7 @@ export class EpubViewerEngine {
     if (typeof spineIndex === 'number' && this.tocList[spineIndex]) {
       return this.tocList[spineIndex].label
     }
-    return '본문'
+    return t('reader.body')
   }
 
   destroy(): void {
@@ -1150,8 +1151,8 @@ export async function extractEpubMetadata(buffer: ArrayBuffer): Promise<{
       // Optional cover
     }
     const result = {
-      title: meta?.title?.trim() || '제목 없는 EPUB',
-      author: meta?.creator?.trim() || '작자 미상',
+      title: meta?.title?.trim() || t('book.untitledEpub'),
+      author: meta?.creator?.trim() || t('book.unknownAuthor'),
       coverUrl: coverUrl || undefined
     }
     book.destroy()
@@ -1163,8 +1164,8 @@ export async function extractEpubMetadata(buffer: ArrayBuffer): Promise<{
       // Ignore
     }
     return {
-      title: 'EPUB 문서',
-      author: '작자 미상'
+      title: t('book.epubDocument'),
+      author: t('book.unknownAuthor')
     }
   }
 }

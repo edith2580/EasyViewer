@@ -34,6 +34,8 @@ export interface ViewerSettings {
   /** WebDAV sync: folder on that server holding the sync files, e.g. `/home/easyviewer`. */
   syncWebDavFolder?: string
   txtTocRules?: TxtTocPatternRule[]
+  /** UI language: `auto` (system language, English if no file for it) or a language code. */
+  language?: string
 }
 
 export interface ReadingLocation {

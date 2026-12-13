@@ -1,5 +1,6 @@
 import type { WebDavConnection } from '@/types'
 import { isTauriEnv, platformStorage } from '@/services/storage/platformAdapter'
+import { t } from '@/i18n'
 
 const WEB_CREDENTIAL_STORAGE_KEY = 'webdav_credentials_web_consent_v2'
 
@@ -59,7 +60,7 @@ class DefaultCredentialService implements PlatformCredentialPort {
     options: SetCredentialOptions = {}
   ): Promise<void> {
     if (!connectionId) {
-      throw new Error('자격 증명 저장을 위한 연결 식별자가 필요합니다.')
+      throw new Error(t('credential.missingId'))
     }
 
     const remember = Boolean(options.remember)
@@ -78,7 +79,7 @@ class DefaultCredentialService implements PlatformCredentialPort {
 
     if (!options.webStorageConsent) {
       throw new Error(
-        '웹 환경에서 비밀번호를 저장하려면 브라우저 로컬 저장소 안내에 대한 명시적 동의(webStorageConsent)가 필요합니다.'
+        t('credential.webConsent')
       )
     }
 

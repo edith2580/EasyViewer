@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useBookStore } from '@/stores/useBookStore'
+import { errorText, t } from '@/i18n'
 import type { BookMeta, WebDavConnection, WebDavItem } from '@/types'
 import {
   downloadWebDavFile,
@@ -111,7 +112,7 @@ const activeServerLabel = computed(() => {
   try {
     return new URL(webdavUrl.value.trim()).host
   } catch {
-    return webdavUrl.value.trim() || 'WebDAV 서버'
+    return webdavUrl.value.trim() || t('download.webdavServer')
   }
 })
 
@@ -130,7 +131,7 @@ const currentFolderName = computed(() => {
   } catch {
     // ignore URL parse error
   }
-  return '루트 (/)'
+  return t('download.root')
 })
 
 const filteredWebdavItems = computed(() => {
@@ -245,8 +246,7 @@ async function handleUrlDownload() {
         source: 'url'
       }
     }
-    errorMessage.value =
-      err?.message || '원격 파일 다운로드 중 오류가 발생했습니다. CORS 정책 또는 URL을 확인해 주세요.'
+    errorMessage.value = errorText(err, 'download.url.failed')
   } finally {
     isDownloading.value = false
   }
@@ -255,11 +255,11 @@ async function handleUrlDownload() {
 async function handleSaveWebDavOnly() {
   const url = webdavUrl.value.trim()
   if (!url) {
-    webdavError.value = 'WebDAV 서버 URL을 입력해 주세요.'
+    webdavError.value = t('download.webdav.urlRequired')
     return
   }
   if (rememberPassword.value && !hasSecureCredentialStore.value && !webStorageConsent.value) {
-    webdavError.value = '웹 환경에서 비밀번호를 저장하려면 브라우저 로컬 저장소 안내에 동의해 주세요.'
+    webdavError.value = t('sync.form.consentRequired')
     return
   }
   webdavError.value = ''
@@ -272,7 +272,7 @@ async function handleSaveWebDavOnly() {
     rememberPassword: rememberPassword.value,
     webStorageConsent: webStorageConsent.value
   })
-  webdavSuccessMsg.value = '최근 접속내역 목록에 연결 정보를 저장했습니다.'
+  webdavSuccessMsg.value = t('download.webdav.saved')
 }
 
 async function handleConnectWebDav() {
@@ -280,7 +280,7 @@ async function handleConnectWebDav() {
   if (!url || isWebDavConnecting.value) return
 
   if (rememberPassword.value && !hasSecureCredentialStore.value && !webStorageConsent.value) {
-    webdavError.value = '웹 환경에서 비밀번호를 저장하려면 브라우저 로컬 저장소 안내에 동의해 주세요.'
+    webdavError.value = t('sync.form.consentRequired')
     return
   }
 
@@ -349,8 +349,7 @@ async function handleConnectWebDav() {
         source: 'webdav'
       }
     }
-    webdavError.value =
-      err?.message || 'WebDAV 서버에 연결할 수 없습니다. 주소와 계정 정보를 확인해 주세요.'
+    webdavError.value = errorText(err, 'download.webdav.connectFailed')
   } finally {
     isWebDavConnecting.value = false
   }
@@ -390,7 +389,7 @@ async function navigateWebDavFolder(targetPath: string) {
     currentBrowsePath.value = targetPath
     explorerSearchQuery.value = ''
   } catch (err: any) {
-    webdavError.value = err?.message || '폴더 목록을 불러오지 못했습니다.'
+    webdavError.value = errorText(err, 'download.webdav.listFailed')
   } finally {
     isWebDavConnecting.value = false
   }
@@ -436,10 +435,10 @@ async function handleDownloadWebDavItem(item: WebDavItem, openImmediately = fals
       emit('close')
       router.push({ name: 'reader', params: { id: book.id } })
     } else {
-      showExplorerToast(`'${book.title}' 문서를 오프라인 서재에 저장했습니다.`)
+      showExplorerToast(t('download.webdav.savedBook', { title: book.title }))
     }
   } catch (err: any) {
-    webdavError.value = err?.message || `'${item.name}' 파일 다운로드에 실패했습니다.`
+    webdavError.value = err?.message ? errorText(err) : t('download.webdav.fileFailed', { name: item.name })
   } finally {
     downloadingItemPath.value = ''
   }
@@ -502,7 +501,7 @@ function formatItemDate(rawDate?: string): string {
             type="button"
             class="p-2 rounded-xl border flex items-center justify-center hover:border-indigo-500 transition-colors shrink-0"
             :style="{ borderColor: 'var(--ev-border)' }"
-            title="WebDAV 연결 설정으로 돌아가기"
+            :title="t('download.webdav.backToSettings')"
             @click="isWebDavExplorerOpen = false"
           >
             <ArrowLeft class="w-4 h-4" />
@@ -516,7 +515,7 @@ function formatItemDate(rawDate?: string): string {
             <h1 class="text-lg font-extrabold tracking-tight flex items-center gap-2 truncate">
               <span class="truncate">{{ activeServerLabel }}</span>
               <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shrink-0">
-                연결됨
+                {{ t('download.webdav.connected') }}
               </span>
             </h1>
           </div>
@@ -536,11 +535,11 @@ function formatItemDate(rawDate?: string): string {
             type="button"
             class="flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-colors"
             :style="{ borderColor: 'var(--ev-border)' }"
-            title="현재 폴더 새로고침"
+            :title="t('download.explorer.refreshTooltip')"
             @click="navigateWebDavFolder(currentBrowsePath)"
           >
             <RefreshCw class="w-4 h-4 text-indigo-500" :class="{ 'animate-spin': isWebDavConnecting }" />
-            <span class="hidden sm:inline">새로고침</span>
+            <span class="hidden sm:inline">{{ t('download.explorer.refresh') }}</span>
           </button>
           
           <button
@@ -551,7 +550,7 @@ function formatItemDate(rawDate?: string): string {
             @click="navigateUpFolder"
           >
             <CornerLeftUp class="w-3.5 h-3.5 text-indigo-500" />
-            <span>상위 폴더</span>
+            <span>{{ t('download.explorer.up') }}</span>
           </button>
 
           <span class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold break-all">
@@ -561,16 +560,16 @@ function formatItemDate(rawDate?: string): string {
 
         <div class="flex flex-wrap items-center gap-2.5 w-full sm:w-auto justify-between sm:justify-end">
           <span class="text-xs opacity-65 shrink-0">
-            폴더 <strong>{{ folderCount }}</strong> · 문서 <strong>{{ fileCount }}</strong>
+            {{ t('download.explorer.counts', { folders: folderCount, files: fileCount }) }}
           </span>
 
           <!-- Sort Filter Buttons (이름 / 날짜 / 용량 + 오름차순·내림차순) -->
           <div class="flex items-center gap-1 p-1 rounded-xl bg-black/5 dark:bg-white/5 shrink-0">
             <button
               v-for="opt in ([
-                { key: 'name', label: '이름' },
-                { key: 'date', label: '날짜' },
-                { key: 'size', label: '용량' }
+                { key: 'name', label: t('download.explorer.sort.name') },
+                { key: 'date', label: t('download.explorer.sort.date') },
+                { key: 'size', label: t('download.explorer.sort.size') }
               ] as const)"
               :key="opt.key"
               type="button"
@@ -580,7 +579,7 @@ function formatItemDate(rawDate?: string): string {
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'opacity-70 hover:opacity-100'
               "
-              :title="`${opt.label} 기준 정렬 (${explorerSortKey === opt.key && explorerSortOrder === 'asc' ? '오름차순' : '내림차순'})`"
+              :title="t('download.explorer.sortTooltip', { label: opt.label, order: explorerSortKey === opt.key && explorerSortOrder === 'asc' ? t('library.sort.asc') : t('library.sort.desc') })"
               @click="toggleExplorerSort(opt.key)"
             >
               <span>{{ opt.label }}</span>
@@ -596,7 +595,7 @@ function formatItemDate(rawDate?: string): string {
             <input
               v-model="explorerSearchQuery"
               type="text"
-              placeholder="현재 폴더 내 이름 검색..."
+              :placeholder="t('download.explorer.searchPlaceholder')"
               class="w-full pl-8 pr-3 py-1.5 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500"
               :style="{ borderColor: 'var(--ev-border)' }"
             />
@@ -629,7 +628,7 @@ function formatItemDate(rawDate?: string): string {
             class="h-72 flex flex-col items-center justify-center gap-3 opacity-75"
           >
             <Loader2 class="w-8 h-8 animate-spin text-indigo-500" />
-            <p class="text-sm font-semibold">폴더 목록을 불러오고 있습니다...</p>
+            <p class="text-sm font-semibold">{{ t('download.explorer.loading') }}</p>
           </div>
 
           <!-- Empty Directory State -->
@@ -639,9 +638,9 @@ function formatItemDate(rawDate?: string): string {
             :style="{ borderColor: 'var(--ev-border)' }"
           >
             <Folder class="w-12 h-12 mb-3 opacity-30" />
-            <p class="text-sm font-bold mb-1">표시할 폴더나 문서(.txt, .epub)가 없습니다</p>
+            <p class="text-sm font-bold mb-1">{{ t('download.explorer.empty') }}</p>
             <p class="text-xs opacity-60 mb-4">
-              다른 하위 폴더로 이동하거나 상위 폴더 버튼을 눌러 탐색해 보세요.
+              {{ t('download.explorer.emptyHint') }}
             </p>
             <button
               v-if="currentBrowsePath !== '/'"
@@ -650,7 +649,7 @@ function formatItemDate(rawDate?: string): string {
               @click="navigateUpFolder"
             >
               <CornerLeftUp class="w-4 h-4" />
-              <span>상위 폴더로 이동</span>
+              <span>{{ t('download.explorer.goUp') }}</span>
             </button>
           </div>
 
@@ -700,7 +699,7 @@ function formatItemDate(rawDate?: string): string {
                     class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shrink-0"
                   >
                     <CheckCircle2 class="w-3 h-3" />
-                    저장됨
+                    {{ t('download.explorer.saved') }}
                   </span>
                 </div>
                 <p
@@ -747,7 +746,7 @@ function formatItemDate(rawDate?: string): string {
             type="button"
             class="p-2 rounded-xl border flex items-center justify-center hover:border-indigo-500 transition-colors shrink-0"
             :style="{ borderColor: 'var(--ev-border)' }"
-            title="서재로 돌아가기"
+            :title="t('common.back')"
             @click="emit('close')"
           >
             <ArrowLeft class="w-4 h-4" />
@@ -758,7 +757,7 @@ function formatItemDate(rawDate?: string): string {
           </div>
 
           <div>
-            <h1 class="text-lg font-extrabold tracking-tight">다운로드</h1>
+            <h1 class="text-lg font-extrabold tracking-tight">{{ t('download.title') }}</h1>
           </div>
         </div>
 
@@ -775,7 +774,7 @@ function formatItemDate(rawDate?: string): string {
             @click="activeTab = 'url'"
           >
             <Globe class="w-4 h-4" />
-            <span>URL 다운로드</span>
+            <span>{{ t('download.tab.url') }}</span>
           </button>
 
           <button
@@ -789,7 +788,7 @@ function formatItemDate(rawDate?: string): string {
             @click="activeTab = 'webdav'"
           >
             <Server class="w-4 h-4" />
-            <span>WebDAV 연결</span>
+            <span>{{ t('download.tab.webdav') }}</span>
             <span
               v-if="webdavHistory.length > 0"
               class="px-1.5 py-0.2 rounded-full text-[10px] font-mono"
@@ -821,13 +820,13 @@ function formatItemDate(rawDate?: string): string {
           >
             <div class="flex items-center gap-2 mb-3">
               <Globe class="w-4 h-4 text-indigo-500" />
-              <h2 class="text-sm font-bold">원격 문서 URL 직접 다운로드</h2>
+              <h2 class="text-sm font-bold">{{ t('download.url.title') }}</h2>
             </div>
 
             <form class="space-y-4" @submit.prevent="handleUrlDownload">
               <div>
                 <label class="block text-xs font-semibold mb-1.5 opacity-80">
-                  원격 문서 URL (.txt 또는 .epub)
+                  {{ t('download.url.label') }}
                 </label>
                 <input
                   v-model="remoteUrl"
@@ -838,7 +837,7 @@ function formatItemDate(rawDate?: string): string {
                   :style="{ borderColor: 'var(--ev-border)' }"
                 />
                 <p class="mt-1.5 text-xs opacity-65">
-                  다운로드된 문서는 기기 내부 로컬 스토리지에 영구 캐싱되어 오프라인에서도 즉시 읽을 수 있습니다.
+                  {{ t('download.url.hint') }}
                 </p>
               </div>
 
@@ -847,7 +846,7 @@ function formatItemDate(rawDate?: string): string {
                 <div class="flex items-center justify-between text-xs font-medium">
                   <span class="flex items-center gap-1.5 text-indigo-500">
                     <Loader2 class="w-3.5 h-3.5 animate-spin" />
-                    오프라인 저장소로 다운로드 중...
+                    {{ t('download.url.downloading') }}
                   </span>
                   <span class="font-mono">{{ progressPercent }}%</span>
                 </div>
@@ -875,7 +874,7 @@ function formatItemDate(rawDate?: string): string {
                 <span>
                   {{
                     pendingConsentPrompt.kind === 'private'
-                      ? `사설 네트워크(${pendingConsentPrompt.origin}) 연결을 신뢰하고 허용하시겠습니까?`
+                      ? t('download.consent.private', { origin: pendingConsentPrompt.origin })
                       : describeTlsConsent(pendingConsentPrompt)
                   }}
                 </span>
@@ -885,7 +884,7 @@ function formatItemDate(rawDate?: string): string {
                     class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
                     @click="approvePendingConsent"
                   >
-                    신뢰하고 다시 시도
+                    {{ t('sync.consent.trustRetry') }}
                   </button>
                 </div>
               </div>
@@ -898,7 +897,7 @@ function formatItemDate(rawDate?: string): string {
                 >
                   <Download v-if="!isDownloading" class="w-3.5 h-3.5" />
                   <CheckCircle2 v-else class="w-3.5 h-3.5" />
-                  <span>다운로드</span>
+                  <span>{{ t('library.download') }}</span>
                 </button>
               </div>
             </form>
@@ -918,12 +917,12 @@ function formatItemDate(rawDate?: string): string {
             >
               <div class="flex items-center gap-2 mb-3">
                 <Server class="w-4 h-4 text-indigo-500" />
-                <h2 class="text-sm font-bold">WebDAV 서버 연결 정보 입력</h2>
+                <h2 class="text-sm font-bold">{{ t('download.webdav.formTitle') }}</h2>
               </div>
 
               <form class="space-y-2.5" @submit.prevent="handleConnectWebDav">
                 <div>
-                  <label class="block text-[11px] font-semibold mb-1 opacity-80">WebDAV 서버 URL *</label>
+                  <label class="block text-[11px] font-semibold mb-1 opacity-80">{{ t('download.webdav.urlLabel') }}</label>
                   <input
                     v-model="webdavUrl"
                     type="url"
@@ -936,7 +935,7 @@ function formatItemDate(rawDate?: string): string {
 
                 <div class="grid grid-cols-3 gap-2">
                   <div>
-                    <label class="block text-[11px] font-semibold mb-1 opacity-80">초기 경로</label>
+                    <label class="block text-[11px] font-semibold mb-1 opacity-80">{{ t('download.webdav.initialPath') }}</label>
                     <input
                       v-model="webdavPath"
                       type="text"
@@ -947,24 +946,24 @@ function formatItemDate(rawDate?: string): string {
                   </div>
 
                   <div>
-                    <label class="block text-[11px] font-semibold mb-1 opacity-80">아이디</label>
+                    <label class="block text-[11px] font-semibold mb-1 opacity-80">{{ t('sync.server.username') }}</label>
                     <input
                       v-model="webdavUsername"
                       type="text"
                       autocomplete="username"
-                      placeholder="아이디"
+                      :placeholder="t('sync.server.username')"
                       class="w-full px-3 py-1.5 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       :style="{ borderColor: 'var(--ev-border)' }"
                     />
                   </div>
 
                   <div>
-                    <label class="block text-[11px] font-semibold mb-1 opacity-80">비밀번호</label>
+                    <label class="block text-[11px] font-semibold mb-1 opacity-80">{{ t('sync.server.password') }}</label>
                     <input
                       v-model="webdavPassword"
                       type="password"
                       autocomplete="current-password"
-                      placeholder="비밀번호"
+                      :placeholder="t('sync.server.password')"
                       class="w-full px-3 py-1.5 rounded-xl border text-xs bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       :style="{ borderColor: 'var(--ev-border)' }"
                     />
@@ -976,9 +975,9 @@ function formatItemDate(rawDate?: string): string {
                   <label class="flex items-center gap-2 cursor-pointer select-none">
                     <input v-model="rememberPassword" type="checkbox" class="rounded border-gray-400" />
                     <span>
-                      비밀번호 기억
+                      {{ t('sync.form.remember') }}
                       <span class="opacity-65">
-                        ({{ hasSecureCredentialStore ? 'OS 키체인 안전 저장' : '기본 세션 메모리 유지' }})
+                        ({{ hasSecureCredentialStore ? t('download.webdav.rememberKeychain') : t('download.webdav.rememberSession') }})
                       </span>
                     </span>
                   </label>
@@ -988,7 +987,7 @@ function formatItemDate(rawDate?: string): string {
                   >
                     <input v-model="webStorageConsent" type="checkbox" class="mt-0.5 rounded border-gray-400" />
                     <span>
-                      웹 브라우저 환경에서는 OS 키체인을 사용할 수 없어 로컬 저장소(IndexedDB)에 보관됩니다. 개인 기기에서만 사용함을 확인하고 동의합니다.
+                      {{ t('sync.form.webConsent') }}
                     </span>
                   </label>
                 </div>
@@ -1009,7 +1008,7 @@ function formatItemDate(rawDate?: string): string {
                   <span>
                     {{
                       pendingConsentPrompt.kind === 'private'
-                        ? `사설 네트워크 NAS(${pendingConsentPrompt.origin}) 연결을 신뢰하고 허용하시겠습니까?`
+                        ? t('download.consent.nas', { origin: pendingConsentPrompt.origin })
                         : describeTlsConsent(pendingConsentPrompt)
                     }}
                   </span>
@@ -1019,7 +1018,7 @@ function formatItemDate(rawDate?: string): string {
                       class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
                       @click="approvePendingConsent"
                     >
-                      신뢰하고 다시 연결
+                      {{ t('download.consent.trustReconnect') }}
                     </button>
                   </div>
                 </div>
@@ -1040,7 +1039,7 @@ function formatItemDate(rawDate?: string): string {
                   >
                     <Loader2 v-if="isWebDavConnecting" class="w-3.5 h-3.5 animate-spin" />
                     <Server v-else class="w-3.5 h-3.5" />
-                    <span>WebDAV 연결하기</span>
+                    <span>{{ t('download.webdav.connect') }}</span>
                   </button>
                 </div>
               </form>
@@ -1059,7 +1058,7 @@ function formatItemDate(rawDate?: string): string {
               <div class="flex items-center justify-between mb-2.5">
                 <div class="flex items-center gap-2">
                   <Clock class="w-4 h-4 text-indigo-500" />
-                  <h2 class="text-sm font-bold">최근 WebDAV 접속내역 ({{ webdavHistory.length }})</h2>
+                  <h2 class="text-sm font-bold">{{ t('download.recent.title', { count: webdavHistory.length }) }}</h2>
                 </div>
               </div>
 
@@ -1069,8 +1068,8 @@ function formatItemDate(rawDate?: string): string {
                 :style="{ borderColor: 'var(--ev-border)' }"
               >
                 <Server class="w-7 h-7 mb-1.5 opacity-40" />
-                <p>저장된 최근 WebDAV 접속내역이 없습니다.</p>
-                <p class="mt-0.5">서버 정보를 입력해 연결하면 이곳에 자동으로 목록이 관리됩니다.</p>
+                <p>{{ t('download.recent.empty') }}</p>
+                <p class="mt-0.5">{{ t('download.recent.emptyHint') }}</p>
               </div>
 
               <div v-else class="space-y-2 overflow-y-auto max-h-[75vh] pr-1">
@@ -1092,7 +1091,7 @@ function formatItemDate(rawDate?: string): string {
                       </span>
                     </div>
                     <p class="text-[10px] opacity-55">
-                      경로: {{ conn.initialPath || '/' }} · {{ formatDate(conn.lastConnectedAt) }}
+                      {{ t('download.recent.path', { path: conn.initialPath || '/' }) }} · {{ formatDate(conn.lastConnectedAt) }}
                     </p>
                   </div>
 
@@ -1103,12 +1102,12 @@ function formatItemDate(rawDate?: string): string {
                       class="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-xs font-semibold transition-colors"
                       @click.stop="selectRecentConnection(conn, true)"
                     >
-                      접속
+                      {{ t('download.recent.connect') }}
                     </button>
                     <button
                       type="button"
                       class="p-1.5 rounded-lg opacity-60 hover:opacity-100 hover:bg-red-500/10 hover:text-red-500 transition-colors"
-                      title="최근 접속내역에서 삭제"
+                      :title="t('download.recent.delete')"
                       @click.stop="handleDeleteRecentConnection(conn.id)"
                     >
                       <Trash2 class="w-3.5 h-3.5" />

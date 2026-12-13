@@ -1,5 +1,6 @@
 import { remoteFetch } from '@/services/network/remoteFetch'
 import { isDesktopApp, isTauriEnv } from '@/services/storage/platformAdapter'
+import { t } from '@/i18n'
 
 declare const __APP_VERSION__: string | undefined
 
@@ -51,10 +52,10 @@ export interface UsedLibraryItem {
 }
 
 export const USED_LIBRARIES: UsedLibraryItem[] = [
-  { name: 'Lucide Vue Next', version: '0.468', category: 'frontend', purpose: '벡터 아이콘 세트', license: 'ISC' },
-  { name: 'epub.js', version: '0.3.93', category: 'frontend', purpose: 'EPUB 전자책 렌더링 엔진', license: 'BSD-2-Clause' },
-  { name: 'JSZip', version: '3.10', category: 'frontend', purpose: 'EPUB 압축 해제 및 무결성 검사', license: 'MIT' },
-  { name: 'reqwest & rustls', version: '0.13 / 0.23', category: 'runtime', purpose: 'Zero-Trust 원격 통신 및 TLS 검증', license: 'MIT / Apache-2.0' }
+  { name: 'Lucide Vue Next', version: '0.468', category: 'frontend', purpose: 'info.lib.lucide', license: 'ISC' },
+  { name: 'epub.js', version: '0.3.93', category: 'frontend', purpose: 'info.lib.epubjs', license: 'BSD-2-Clause' },
+  { name: 'JSZip', version: '3.10', category: 'frontend', purpose: 'info.lib.jszip', license: 'MIT' },
+  { name: 'reqwest & rustls', version: '0.13 / 0.23', category: 'runtime', purpose: 'info.lib.reqwest', license: 'MIT / Apache-2.0' }
 ]
 
 const OS_LABELS: Record<RuntimeOs, string> = {
@@ -145,15 +146,15 @@ export async function getAppRuntimeInfo(): Promise<AppRuntimeInfo> {
 
   let osLabel = OS_LABELS[os]
   if (os === 'windows' && tauri) {
-    if (installMode === 'portable') osLabel = 'Windows (포터블)'
-    else if (installMode === 'nsis') osLabel = 'Windows (설치 버전 · NSIS)'
-    else if (installMode === 'msi') osLabel = 'Windows (설치 버전 · MSI)'
+    if (installMode === 'portable') osLabel = t('info.os.windowsPortable')
+    else if (installMode === 'nsis') osLabel = t('info.os.windowsNsis')
+    else if (installMode === 'msi') osLabel = t('info.os.windowsMsi')
   }
 
   return {
     name: 'EasyViewer',
     version,
-    description: '심플한 Text · EPUB 범용 문서 뷰어',
+    description: t('info.description'),
     os,
     osLabel,
     installMode,
@@ -224,7 +225,7 @@ export async function checkLatestRelease(info: AppRuntimeInfo): Promise<UpdateCh
   })
 
   if (!res.ok) {
-    throw new Error(`GitHub 릴리즈 정보를 불러오지 못했습니다 (HTTP ${res.status})`)
+    throw new Error(t('info.release.fetchFailed', { status: res.status }))
   }
 
   const data = (await res.json()) as GitHubReleaseApiResponse

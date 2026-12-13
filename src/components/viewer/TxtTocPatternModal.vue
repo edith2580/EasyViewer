@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useSettingsStore } from '@/stores/useSettingsStore'
+import { t } from '@/i18n'
 import { compileTxtTocRule, formatTxtTocRuleExample } from '@/engines/txt/txtEngine'
 import { ArrowLeft, ListTree, Plus, Trash2, X } from 'lucide-vue-next'
 
@@ -121,8 +122,8 @@ function getRuleRegexSource(rule: {
           type="button"
           class="p-2 rounded-xl border flex items-center justify-center hover:border-indigo-500 active:scale-95 transition-all shrink-0"
           :style="{ borderColor: 'var(--ev-border)' }"
-          title="보기 옵션으로 돌아가기"
-          aria-label="보기 옵션으로 돌아가기"
+          :title="t('toc.backToOptions')"
+          :aria-label="t('toc.backToOptions')"
           @click="emit('back')"
         >
           <ArrowLeft class="w-4 h-4" />
@@ -133,7 +134,7 @@ function getRuleRegexSource(rule: {
         </div>
 
         <div class="min-w-0">
-          <h2 class="text-base font-extrabold tracking-tight truncate">목차 패턴 관리 (TXT)</h2>
+          <h2 class="text-base font-extrabold tracking-tight truncate">{{ t('toc.title') }}</h2>
         </div>
       </div>
 
@@ -142,14 +143,14 @@ function getRuleRegexSource(rule: {
           v-if="typeof tocCount === 'number'"
           class="text-[11px] font-mono font-semibold px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-400"
         >
-          목차 {{ tocCount }}개
+          {{ t('toc.count', { count: tocCount }) }}
         </span>
         <button
           type="button"
           class="p-2 rounded-xl border opacity-80 hover:opacity-100 hover:border-indigo-500 active:scale-95 transition-all"
           :style="{ borderColor: 'var(--ev-border)' }"
-          title="닫기"
-          aria-label="닫기"
+          :title="t('common.close')"
+          :aria-label="t('common.close')"
           @click="emit('close')"
         >
           <X class="w-4 h-4" />
@@ -176,20 +177,20 @@ function getRuleRegexSource(rule: {
           }"
         >
           <div>
-            <h3 class="text-xs font-bold uppercase tracking-wider opacity-80">신규 패턴 추가</h3>
+            <h3 class="text-xs font-bold uppercase tracking-wider opacity-80">{{ t('toc.newPattern') }}</h3>
             <p class="text-xs opacity-65 mt-1 leading-relaxed">
-              <strong>시작 문자</strong> + <strong>숫자</strong> + <strong>뒷 문자</strong> (+ 선택: 닫는 문자)를 입력하면 자동으로 정규식으로 변환됩니다.
+              {{ t('toc.newPatternHint') }}
             </p>
           </div>
 
           <form class="space-y-3" @submit.prevent="handleAddRule">
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
-                <label class="block text-[11px] font-semibold opacity-70 mb-1">시작 문자</label>
+                <label class="block text-[11px] font-semibold opacity-70 mb-1">{{ t('toc.prefix') }}</label>
                 <input
                   :value="rulePrefix"
                   type="text"
-                  placeholder="예: 〈, <, #, 제, ["
+                  :placeholder="t('toc.prefixPlaceholder')"
                   class="w-full px-3 py-2.5 rounded-xl border text-sm bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   :style="{ borderColor: 'var(--ev-border)' }"
                   @input="handlePrefixInput"
@@ -197,22 +198,22 @@ function getRuleRegexSource(rule: {
               </div>
 
               <div>
-                <label class="block text-[11px] font-semibold opacity-70 mb-1">숫자 뒷 문자</label>
+                <label class="block text-[11px] font-semibold opacity-70 mb-1">{{ t('toc.suffix') }}</label>
                 <input
                   v-model="ruleSuffix"
                   type="text"
-                  placeholder="예: 화, 장, 회, ., 공백"
+                  :placeholder="t('toc.suffixPlaceholder')"
                   class="w-full px-3 py-2.5 rounded-xl border text-sm bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   :style="{ borderColor: 'var(--ev-border)' }"
                 />
               </div>
 
               <div>
-                <label class="block text-[11px] font-semibold opacity-70 mb-1">닫는 문자 (선택)</label>
+                <label class="block text-[11px] font-semibold opacity-70 mb-1">{{ t('toc.closing') }}</label>
                 <input
                   v-model="ruleClosing"
                   type="text"
-                  placeholder="예: 〉, >, ]"
+                  :placeholder="t('toc.closingPlaceholder')"
                   class="w-full px-3 py-2.5 rounded-xl border text-sm bg-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   :style="{ borderColor: 'var(--ev-border)' }"
                 />
@@ -224,7 +225,7 @@ function getRuleRegexSource(rule: {
               class="px-3 py-2.5 rounded-xl bg-black/5 dark:bg-white/5 text-xs space-y-1"
             >
               <div class="flex items-center justify-between gap-2">
-                <span class="opacity-65">매칭 예시</span>
+                <span class="opacity-65">{{ t('toc.example') }}</span>
                 <span class="font-bold text-indigo-600 dark:text-indigo-400 truncate">
                   {{ draftPreview.example }}
                 </span>
@@ -240,7 +241,7 @@ function getRuleRegexSource(rule: {
               class="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-semibold transition-all flex items-center justify-center gap-1.5"
             >
               <Plus class="w-4 h-4" />
-              <span>패턴 추가</span>
+              <span>{{ t('toc.add') }}</span>
             </button>
           </form>
         </section>
@@ -255,7 +256,7 @@ function getRuleRegexSource(rule: {
         >
           <div class="flex items-center justify-between gap-2">
             <h3 class="text-xs font-bold uppercase tracking-wider opacity-80">
-              등록된 커스텀 패턴 ({{ customTocRules.length }})
+              {{ t('toc.customList', { count: customTocRules.length }) }}
             </h3>
           </div>
 
@@ -263,8 +264,8 @@ function getRuleRegexSource(rule: {
             v-if="customTocRules.length === 0"
             class="py-8 text-center text-xs opacity-60 rounded-xl bg-black/[0.03] dark:bg-white/[0.03]"
           >
-            등록된 커스텀 목차 패턴이 없습니다.<br />
-            위 입력란에서 원하는 패턴을 추가해 보세요.
+            {{ t('toc.customEmpty') }}<br />
+            {{ t('toc.customEmptyHint') }}
           </div>
 
           <ul v-else class="space-y-2">
@@ -296,7 +297,7 @@ function getRuleRegexSource(rule: {
               <button
                 type="button"
                 class="p-2 rounded-lg opacity-65 hover:opacity-100 hover:bg-red-500/10 hover:text-red-500 shrink-0 transition-colors"
-                title="패턴 삭제"
+                :title="t('toc.delete')"
                 @click="settingsStore.removeTxtTocRule(rule.id)"
               >
                 <Trash2 class="w-4 h-4" />
@@ -313,7 +314,7 @@ function getRuleRegexSource(rule: {
             borderColor: 'var(--ev-border)'
           }"
         >
-          <h3 class="text-xs font-bold uppercase tracking-wider opacity-70">기본 내장 목차 패턴 (항상 적용)</h3>
+          <h3 class="text-xs font-bold uppercase tracking-wider opacity-70">{{ t('toc.builtinList') }}</h3>
           <div class="flex flex-wrap gap-1.5">
             <span
               v-for="ex in DEFAULT_PATTERN_EXAMPLES"

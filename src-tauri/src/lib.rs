@@ -1669,6 +1669,116 @@ pub fn encode_fetch_response(meta: &SafeRemoteFetchResponse, body: &[u8]) -> Res
     Ok(out)
 }
 
+// ---- Language files (UI translations) ------------------------------------------------------------
+
+const MAX_LANGUAGE_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_LANGUAGE_FILES: usize = 64;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LanguageFileEntry {
+    /// "bundled" (next to the app) or "user" (app data folder).
+    source: &'static str,
+    file_name: String,
+    text: String,
+}
+
+/// `<app data>/languages`: language files added or updated by the user (third-party translations).
+fn user_languages_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    app.path().app_data_dir().ok().map(|dir| dir.join("languages"))
+}
+
+/// The `languages` folder shipped with the app: next to the executable (Windows/Linux portable) or
+/// in the app's resource folder (installers, macOS bundle).
+fn bundled_languages_dirs(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    use tauri::Manager;
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            dirs.push(parent.join("languages"));
+        }
+    }
+    if let Ok(resources) = app.path().resource_dir() {
+        dirs.push(resources.join("languages"));
+    }
+    let mut seen: Vec<PathBuf> = Vec::new();
+    dirs.into_iter()
+        .filter(|dir| {
+            let key = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+            if seen.contains(&key) {
+                false
+            } else {
+                seen.push(key);
+                true
+            }
+        })
+        .collect()
+}
+
+/// Whether `name` is a plain `<something>.json` file name (no path parts).
+fn is_language_file_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".json")
+        && name.len() <= 100
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\', '\0'])
+}
+
+/// Reads the `*.json` files of `dir` (regular files only, at most 1 MiB each). Missing folders and
+/// unreadable files are skipped: a broken third-party file must not stop the app.
+fn read_language_dir(dir: &Path, source: &'static str, out: &mut Vec<LanguageFileEntry>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<(String, PathBuf)> = entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            is_language_file_name(&name).then(|| (name, entry.path()))
+        })
+        .collect();
+    files.sort();
+    for (name, path) in files {
+        if out.len() >= MAX_LANGUAGE_FILES {
+            break;
+        }
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        if meta.len() > MAX_LANGUAGE_FILE_BYTES {
+            continue;
+        }
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            out.push(LanguageFileEntry { source, file_name: name, text });
+        }
+    }
+}
+
+/// Language files from the bundled folder(s), then the user folder (which is created if missing).
+#[tauri::command]
+fn list_language_files(app: tauri::AppHandle) -> Result<Vec<LanguageFileEntry>, String> {
+    let mut out = Vec::new();
+    for dir in bundled_languages_dirs(&app) {
+        read_language_dir(&dir, "bundled", &mut out);
+    }
+    if let Some(dir) = user_languages_dir(&app) {
+        let _ = std::fs::create_dir_all(&dir);
+        read_language_dir(&dir, "user", &mut out);
+    }
+    Ok(out)
+}
+
+/// Opens the user `languages` folder (creating it) in Explorer/Finder; returns its path.
+#[tauri::command]
+fn open_languages_dir(app: tauri::AppHandle) -> Result<String, String> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = user_languages_dir(&app).ok_or_else(|| "PATH_ERROR: 앱 데이터 폴더를 찾을 수 없습니다.".to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("PATH_ERROR: 언어 폴더를 만들 수 없습니다: {e}"))?;
+    let path = dir.to_string_lossy().to_string();
+    app.opener()
+        .open_path(path.clone(), None::<String>)
+        .map_err(|e| format!("OPEN_FAILED: {e}"))?;
+    Ok(path)
+}
+
 /// Single Zero-Trust Rust network gate for WebDAV sync & remote downloads.
 #[tauri::command]
 async fn safe_remote_fetch(request: SafeRemoteFetchRequest) -> Result<tauri::ipc::Response, String> {
@@ -1953,14 +2063,17 @@ pub fn run() {
             open_storage_dir,
             read_validated_book_file,
             safe_remote_fetch,
-            install_release_update
+            install_release_update,
+            list_language_files,
+            open_languages_dir
         ]);
     #[cfg(mobile)]
     let builder = builder.invoke_handler(tauri::generate_handler![
         is_desktop,
         get_platform_os,
         get_install_mode,
-        safe_remote_fetch
+        safe_remote_fetch,
+        list_language_files
     ]);
 
     builder
@@ -2067,6 +2180,31 @@ mod tests {
             classify_ip("fe80::1".parse::<IpAddr>().unwrap()),
             IpClassification::BlockedHighRisk
         );
+    }
+
+    #[test]
+    fn reads_only_plain_json_language_files() {
+        assert!(is_language_file_name("ko.json"));
+        assert!(is_language_file_name("pt-BR.JSON"));
+        assert!(!is_language_file_name("ko.txt"));
+        assert!(!is_language_file_name(".hidden.json"));
+        assert!(!is_language_file_name("../ko.json"));
+        assert!(!is_language_file_name(r"sub\ko.json"));
+
+        let dir = std::env::temp_dir().join(format!("ev-lang-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("nested.json")).unwrap();
+        std::fs::write(dir.join("en.json"), r#"{"meta":{"code":"en"}}"#).unwrap();
+        std::fs::write(dir.join("notes.txt"), "x").unwrap();
+        std::fs::write(dir.join("huge.json"), vec![b' '; (MAX_LANGUAGE_FILE_BYTES + 1) as usize]).unwrap();
+        let mut out = Vec::new();
+        read_language_dir(&dir, "user", &mut out);
+        let names: Vec<&str> = out.iter().map(|e| e.file_name.as_str()).collect();
+        assert_eq!(names, vec!["en.json"]);
+        let _ = std::fs::remove_dir_all(&dir);
+        // A missing folder is simply empty.
+        read_language_dir(&dir, "user", &mut out);
+        assert_eq!(out.len(), 1);
     }
 
     #[test]

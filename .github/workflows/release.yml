@@ -125,7 +125,10 @@ jobs:
           $version = node -p "require('./package.json').version"
           New-Item -ItemType Directory -Force -Path "src-tauri/target/release/bundle/portable" | Out-Null
           Copy-Item "src-tauri/target/release/easy-viewer.exe" "src-tauri/target/release/bundle/portable/EasyViewer.exe" -Force
-          Compress-Archive -Path "src-tauri/target/release/bundle/portable/EasyViewer.exe" -DestinationPath "src-tauri/target/release/bundle/portable/EasyViewer_${version}_x64_portable.zip" -Force
+          # Shipped language files go next to the exe (the app also has en/ko built in).
+          New-Item -ItemType Directory -Force -Path "src-tauri/target/release/bundle/portable/languages" | Out-Null
+          Copy-Item "src-tauri/languages/*.json" "src-tauri/target/release/bundle/portable/languages/" -Force
+          Compress-Archive -Path "src-tauri/target/release/bundle/portable/EasyViewer.exe", "src-tauri/target/release/bundle/portable/languages" -DestinationPath "src-tauri/target/release/bundle/portable/EasyViewer_${version}_x64_portable.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
           name: bundle-${{ matrix.name }}

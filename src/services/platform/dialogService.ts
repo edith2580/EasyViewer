@@ -1,4 +1,5 @@
 import { isDesktopApp, isTauriEnv } from '@/services/storage/platformAdapter'
+import { t } from '@/i18n'
 
 export const MAX_LOCAL_BOOK_BYTES = 256 * 1024 * 1024 // 256 MiB
 
@@ -36,29 +37,36 @@ function fileNameFromPath(filePath: string): string {
   return normalized.split('/').pop() || filePath
 }
 
+/** A book file over the size limit (recognised by its name, not its translated message). */
+function bookTooLargeError(name: string): Error {
+  const err = new Error(t('file.tooLarge', { name }))
+  err.name = 'BookTooLargeError'
+  return err
+}
+
 export async function readValidatedLocalFileBuffer(
   filePath: string,
   knownSize?: number
 ): Promise<{ buffer: ArrayBuffer; size: number }> {
   if (typeof knownSize === 'number' && knownSize > MAX_LOCAL_BOOK_BYTES) {
-    throw new Error(`허용된 최대 도서 파일 크기(256 MB)를 초과했습니다: ${fileNameFromPath(filePath)}`)
+    throw bookTooLargeError(fileNameFromPath(filePath))
   }
 
   try {
     const { stat, readFile } = await import('@tauri-apps/plugin-fs')
     const meta = await stat(filePath)
     if (meta.size > MAX_LOCAL_BOOK_BYTES) {
-      throw new Error(`허용된 최대 도서 파일 크기(256 MB)를 초과했습니다: ${fileNameFromPath(filePath)}`)
+      throw bookTooLargeError(fileNameFromPath(filePath))
     }
     const bytes = await readFile(filePath)
     if (bytes.byteLength > MAX_LOCAL_BOOK_BYTES) {
-      throw new Error(`허용된 최대 도서 파일 크기(256 MB)를 초과했습니다: ${fileNameFromPath(filePath)}`)
+      throw bookTooLargeError(fileNameFromPath(filePath))
     }
     const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
     return { buffer, size: bytes.byteLength }
   } catch (err) {
     // Fallback to validated Rust command for dropped/transient paths outside static FS scope
-    if (err instanceof Error && err.message.includes('최대 도서 파일 크기')) {
+    if (err instanceof Error && err.name === 'BookTooLargeError') {
       throw err
     }
     const { invoke } = await import('@tauri-apps/api/core')
@@ -91,7 +99,7 @@ export class TauriOrWebDialogService implements PlatformDialogPort {
       const selected = await open({
         directory: false,
         multiple: true,
-        title: '도서 파일 선택',
+        title: t('file.pickTitle'),
         filters: [{ name: 'Books', extensions: ['txt', 'epub'] }]
       })
       if (!selected) {
@@ -146,7 +154,7 @@ export class TauriOrWebDialogService implements PlatformDialogPort {
             size: f.size,
             readBuffer: async () => {
               if (f.size > MAX_LOCAL_BOOK_BYTES) {
-                throw new Error(`허용된 최대 도서 파일 크기(256 MB)를 초과했습니다: ${f.name}`)
+                throw bookTooLargeError(f.name)
               }
               return f.arrayBuffer()
             }
@@ -167,7 +175,7 @@ export class TauriOrWebDialogService implements PlatformDialogPort {
       directory: true,
       multiple: false,
       defaultPath: currentDir || undefined,
-      title: '소설 저장 폴더 선택'
+      title: t('file.pickStorageTitle')
     })
     if (!picked || Array.isArray(picked)) {
       return null

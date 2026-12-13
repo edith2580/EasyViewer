@@ -1,6 +1,18 @@
 import 'fake-indexeddb/auto'
-import { afterEach, vi } from 'vitest'
+import { afterEach, beforeEach, vi } from 'vitest'
 import { clearMocks } from '@tauri-apps/api/mocks'
+import { setLanguagePreference } from '@/i18n'
+
+// The existing tests check the Korean UI text, so the test browser reports Korean as its system
+// language ("auto" then picks Korean, as on a Korean PC). Language behaviour itself is tested in
+// i18n.spec.ts.
+if (typeof navigator !== 'undefined') {
+  Object.defineProperty(navigator, 'language', { value: 'ko-KR', configurable: true })
+  Object.defineProperty(navigator, 'languages', { value: ['ko-KR', 'ko'], configurable: true })
+}
+beforeEach(() => {
+  setLanguagePreference('auto')
+})
 
 const createdObjectUrls = new Map<string, Blob>()
 let objectUrlCounter = 0

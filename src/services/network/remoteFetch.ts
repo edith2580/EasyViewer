@@ -1,6 +1,7 @@
 import type { TrustedRemoteHostConsent } from '@/types'
 import { validateRemoteUrlSyntax } from '@/services/network/ssrfValidator'
 import { isTauriEnv, platformStorage } from '@/services/storage/platformAdapter'
+import { localizeErrorMessage, t } from '@/i18n'
 
 const HOST_CONSENT_STORAGE_KEY = 'trusted_remote_host_consents_v1'
 export const MAX_REMOTE_RESPONSE_BYTES = 256 * 1024 * 1024
@@ -53,12 +54,12 @@ export function describeTlsConsent(prompt: {
   certChanged?: boolean
 }): string {
   const fp = prompt.fingerprint
-    ? ` 인증서 SHA-256: ${formatCertFingerprint(prompt.fingerprint)}`
+    ? t('net.tls.fingerprint', { fingerprint: formatCertFingerprint(prompt.fingerprint) })
     : ''
   if (prompt.certChanged) {
-    return `주의: ${prompt.origin} 서버의 인증서가 이전에 신뢰한 인증서와 다릅니다. 서버 인증서를 직접 바꾼 경우가 아니라면 중간자 공격일 수 있습니다. 새 인증서를 신뢰하시겠습니까?${fp}`
+    return t('net.tls.changed', { origin: prompt.origin, fingerprint: fp })
   }
-  return `자체 서명 TLS 인증서(${prompt.origin}) 예외를 허용하시겠습니까? 이 인증서만 신뢰하며, 인증서가 바뀌면 다시 확인합니다.${fp}`
+  return t('net.tls.selfSigned', { origin: prompt.origin, fingerprint: fp })
 }
 
 export function parseTlsDetails(message: string): { certFingerprint?: string; certChanged: boolean } {
@@ -105,9 +106,9 @@ export function decodeNativeFetchResponse(raw: ArrayBuffer | ArrayBufferView | n
   body: ArrayBuffer
 } {
   const bytes = toUint8Array(raw)
-  if (bytes.byteLength < 4) throw new Error('원격 응답 형식이 올바르지 않습니다.')
+  if (bytes.byteLength < 4) throw new Error(t('net.badResponse'))
   const metaLen = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, false)
-  if (4 + metaLen > bytes.byteLength) throw new Error('원격 응답 형식이 올바르지 않습니다.')
+  if (4 + metaLen > bytes.byteLength) throw new Error(t('net.badResponse'))
   const meta = JSON.parse(
     new TextDecoder().decode(bytes.subarray(4, 4 + metaLen))
   ) as RustSafeRemoteFetchMeta
@@ -216,7 +217,7 @@ export async function remoteFetch(url: string, options: RemoteFetchOptions = {})
     throw new RemoteFetchConsentError(
       'BLOCKED_HIGH_RISK',
       origin,
-      '보안 정책에 의해 차단된 내부 네트워크 주소입니다.'
+      t('errors.BLOCKED_HIGH_RISK')
     )
   }
 
@@ -228,7 +229,7 @@ export async function remoteFetch(url: string, options: RemoteFetchOptions = {})
     throw new RemoteFetchConsentError(
       'PRIVATE_NETWORK_CONFIRM_REQUIRED',
       origin,
-      `사설 네트워크(${validated.hostname}) 접근에는 사용자 승인이 필요합니다.`
+      t('net.privateNeedsApproval', { host: validated.hostname })
     )
   }
 
@@ -273,10 +274,10 @@ export async function remoteFetch(url: string, options: RemoteFetchOptions = {})
           .replace(/^[A-Z0-9_]+:\s*/, '')
           .replace(/\s*\[cert-sha256:[0-9a-f]{64}\]/i, '')
           .replace(/\s*\[cert-changed\]/, '')
-        throw new RemoteFetchConsentError(code, origin, cleanMsg, tls)
+        throw new RemoteFetchConsentError(code, origin, localizeErrorMessage(`${code}: ${cleanMsg}`), tls)
       }
-      // These codes carry a complete user-facing message: show it without the code.
-      throw new Error(msg.replace(/^(?:INSECURE_HTTP_BLOCKED|TLS_INTERCEPTED):\s*/, ''))
+      // Native messages are `CODE: <Korean text>`: shown in the current language without the code.
+      throw new Error(localizeErrorMessage(msg))
     }
   }
 
@@ -288,9 +289,7 @@ export async function remoteFetch(url: string, options: RemoteFetchOptions = {})
     validated.classification === 'public' &&
     (options.forbidPlaintextPublic || hasAuthHeader)
   ) {
-    throw new Error(
-      '암호화되지 않은 HTTP로 인터넷의 서버에 비밀번호나 동기화 데이터를 보낼 수 없습니다. HTTPS 주소를 사용해 주세요.'
-    )
+    throw new Error(t('errors.INSECURE_HTTP_BLOCKED'))
   }
 
   const proxyHeaders: Record<string, string> = {
@@ -344,10 +343,7 @@ export async function remoteFetch(url: string, options: RemoteFetchOptions = {})
   } catch {
     // The browser's bare "Failed to fetch": the page's own server (which relays remote requests)
     // is not reachable, so nothing was sent to the remote server.
-    throw new Error(
-      'EasyViewer 웹 서버에 연결할 수 없어 원격 서버로 요청을 보내지 못했습니다. ' +
-        '앱 서버가 실행 중인지 확인하고 페이지를 새로 고친 뒤 다시 시도해 주세요.'
-    )
+    throw new Error(t('net.webServerDown'))
   }
 
   const isProxyHandled = proxyRes.headers.get('x-easyviewer-proxy') === '1'
@@ -368,11 +364,15 @@ export async function remoteFetch(url: string, options: RemoteFetchOptions = {})
         throw new RemoteFetchConsentError(
           jsonErr.code,
           origin,
-          jsonErr.error || '원격 서버 보안 확인이 필요합니다.'
+          localizeErrorMessage(`${jsonErr.code}: ${jsonErr.error || t('net.securityCheckNeeded')}`)
         )
       }
       if (proxyRes.status === 502) {
-        throw new Error(jsonErr?.error || cloneText || '원격 서버에 연결할 수 없습니다.')
+        throw new Error(
+          jsonErr?.code && jsonErr.error
+            ? localizeErrorMessage(`${jsonErr.code}: ${jsonErr.error}`)
+            : jsonErr?.error || cloneText || t('net.cannotConnect')
+        )
       }
     }
     return proxyRes
@@ -384,7 +384,7 @@ export async function remoteFetch(url: string, options: RemoteFetchOptions = {})
     throw new RemoteFetchConsentError(
       'PRIVATE_NETWORK_CONFIRM_REQUIRED',
       origin,
-      '브라우저 환경에서는 보안 프록시 없이 사설 네트워크 주소에 직접 연결할 수 없습니다.'
+      t('net.browserPrivate')
     )
   }
 
@@ -395,9 +395,6 @@ export async function remoteFetch(url: string, options: RemoteFetchOptions = {})
       body: proxyBody
     })
   } catch {
-    throw new Error(
-      `브라우저에서 ${origin}에 직접 연결하지 못했습니다(네트워크 오류 또는 서버의 CORS 미허용). ` +
-        '데스크톱·모바일 앱이나 개발 서버(npm run dev)에서 다시 시도해 주세요.'
-    )
+    throw new Error(t('net.browserDirectFailed', { origin }))
   }
 }

@@ -1,4 +1,5 @@
 import { platformStorage } from '@/services/storage/platformAdapter'
+import { t } from '@/i18n'
 
 /**
  * Background queue for book-file transfers of WebDAV sync: uploads of library books, downloads of
@@ -290,8 +291,8 @@ export class TransferQueue {
   }
 }
 
-/** For display: "올리기" / "받기" / "삭제". */
+/** For display: the translated kind ("upload" / "download" / "delete from server"). */
 export function transferKindLabel(kind: TransferKind): string {
-  return kind === 'upload' ? '올리기' : kind === 'download' ? '받기' : '서버에서 삭제'
+  return t(`transfer.kind.${kind}`)
 }
 
