@@ -12,11 +12,12 @@ import {
   platformStorage,
   type DroppedBookInput
 } from '@/services/platform'
-import type { BookFormat, BookMeta } from '@/types'
+import type { BookFormat, BookMeta, BookSortKey, BookSortOrder } from '@/types'
 import NetworkDownloadModal from '@/components/library/NetworkDownloadModal.vue'
 import SyncModal from '@/components/library/SyncModal.vue'
 import AppInfoModal from '@/components/library/AppInfoModal.vue'
 import LanguageModal from '@/components/library/LanguageModal.vue'
+import StorageFolderModal from '@/components/library/StorageFolderModal.vue'
 import { errorText, t } from '@/i18n'
 import {
   BookOpen,
@@ -33,7 +34,6 @@ import {
   FolderOpen,
   FolderCog,
   Globe,
-  RotateCcw,
   ArrowUp,
   ArrowDown,
   Info
@@ -46,20 +46,16 @@ const settingsStore = useSettingsStore()
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const isDragging = ref(false)
 let unlistenDragDrop: (() => void) | null = null
-type BookSortKey = 'recent' | 'name' | 'progress'
-type BookSortOrder = 'asc' | 'desc'
-
 const filterFormat = ref<'all' | BookFormat>('all')
-const sortBy = ref<BookSortKey>('recent')
-const sortOrder = ref<BookSortOrder>('desc')
+const sortBy = computed<BookSortKey>(() => settingsStore.settings.librarySortBy ?? 'recent')
+const sortOrder = computed<BookSortOrder>(() => settingsStore.settings.librarySortOrder ?? 'desc')
 const searchQuery = ref('')
 
 function selectSort(key: BookSortKey) {
   if (sortBy.value === key) {
-    sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc'
+    settingsStore.setLibrarySort(key, sortOrder.value === 'asc' ? 'desc' : 'asc')
   } else {
-    sortBy.value = key
-    sortOrder.value = key === 'name' ? 'asc' : 'desc'
+    settingsStore.setLibrarySort(key, key === 'name' ? 'asc' : 'desc')
   }
 }
 const showDownloadModal = ref(false)
@@ -359,96 +355,17 @@ function formatFileSize(bytes: number): string {
         </button>
 
         <!-- Storage folder: open in Explorer/Finder or change it (desktop app only) -->
-        <div v-if="isDesktop" class="relative">
-          <button
-            type="button"
-            class="flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-all"
-            :style="{ borderColor: showStoragePanel ? '#6366f1' : 'var(--ev-border)' }"
-            :title="t('library.storage.tooltip')"
-            :aria-expanded="showStoragePanel"
-            @click="showStoragePanel = !showStoragePanel"
-          >
-            <FolderCog class="w-4 h-4 text-indigo-500" />
-            <span>{{ t('library.storage.button') }}</span>
-          </button>
-
-          <template v-if="showStoragePanel">
-            <div class="fixed inset-0 z-30" @click="showStoragePanel = false" />
-            <div
-              class="absolute right-0 top-full mt-2 z-40 w-80 max-w-[calc(100vw-2rem)] p-4 rounded-2xl border shadow-xl"
-              :style="{ backgroundColor: 'var(--ev-surface)', borderColor: 'var(--ev-border)' }"
-            >
-              <p class="text-xs font-bold mb-1.5">
-                {{ t('library.storage.tooltip') }}
-                <span
-                  class="ml-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-black/5 dark:bg-white/10 opacity-70"
-                >
-                  {{ storageIsCustom ? t('library.storage.custom') : t('library.storage.default') }}
-                </span>
-              </p>
-              <p
-                class="text-[11px] font-mono break-all leading-relaxed px-2.5 py-2 rounded-lg bg-black/5 dark:bg-white/5 select-text"
-                :title="storageDir"
-              >
-                {{ storageDir }}
-              </p>
-
-              <div class="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-all"
-                  @click="openStorageFolder"
-                >
-                  <FolderOpen class="w-4 h-4" />
-                  <span>{{ t('library.storage.open') }}</span>
-                </button>
-                <button
-                  type="button"
-                  class="flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-all"
-                  :style="{ borderColor: 'var(--ev-border)' }"
-                  @click="changeStorageFolder"
-                >
-                  <FolderCog class="w-4 h-4 text-indigo-500" />
-                  <span>{{ t('library.storage.change') }}</span>
-                </button>
-                <button
-                  v-if="storageIsCustom"
-                  type="button"
-                  class="flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-all"
-                  :style="{ borderColor: 'var(--ev-border)' }"
-                  @click="resetStorageFolder"
-                >
-                  <RotateCcw class="w-4 h-4 opacity-70" />
-                  <span>{{ t('library.storage.reset') }}</span>
-                </button>
-              </div>
-
-              <p class="mt-3 text-[11px] leading-relaxed opacity-60">
-                {{ t('library.storage.hint') }}
-              </p>
-
-              <label
-                class="mt-3 pt-3 border-t flex items-start gap-2.5 cursor-pointer select-none"
-                :style="{ borderColor: 'var(--ev-border)' }"
-              >
-                <input
-                  type="checkbox"
-                  class="mt-0.5 w-4 h-4 shrink-0 accent-indigo-600 cursor-pointer"
-                  :checked="bookStore.deleteFileOnRemove"
-                  @change="
-                    bookStore.setDeleteFileOnRemove(($event.target as HTMLInputElement).checked)
-                  "
-                />
-                <span class="text-xs leading-relaxed">
-                  <span class="font-semibold">{{ t('library.storage.deleteFileOnRemove') }}</span>
-                  <span class="block text-[11px] opacity-60">
-                    {{ t('library.storage.deleteFileOnRemoveHint') }}
-                  </span>
-                </span>
-              </label>
-            </div>
-          </template>
-        </div>
+        <button
+          v-if="isDesktop"
+          type="button"
+          class="flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold hover:border-indigo-500 transition-all"
+          :style="{ borderColor: 'var(--ev-border)' }"
+          :title="t('library.storage.tooltip')"
+          @click="showStoragePanel = true"
+        >
+          <FolderCog class="w-4 h-4 text-indigo-500" />
+          <span>{{ t('library.storage.button') }}</span>
+        </button>
 
         <button
           type="button"
@@ -683,12 +600,25 @@ function formatFileSize(bytes: number): string {
     <!-- Toast Notification -->
     <div
       v-if="toastMessage"
-      class="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-medium shadow-xl"
+      class="fixed bottom-5 right-5 z-[60] px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-medium shadow-xl"
     >
       {{ toastMessage }}
     </div>
 
     <!-- Modals -->
+    <StorageFolderModal
+      v-if="isDesktop"
+      :open="showStoragePanel"
+      :storage-dir="storageDir"
+      :storage-is-custom="storageIsCustom"
+      :delete-file-on-remove="bookStore.deleteFileOnRemove"
+      @close="showStoragePanel = false"
+      @open-folder="openStorageFolder"
+      @change-folder="changeStorageFolder"
+      @reset-folder="resetStorageFolder"
+      @update:delete-file-on-remove="bookStore.setDeleteFileOnRemove($event)"
+    />
+
     <NetworkDownloadModal
       :open="showDownloadModal"
       @close="showDownloadModal = false"

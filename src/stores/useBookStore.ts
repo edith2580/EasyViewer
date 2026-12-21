@@ -19,6 +19,7 @@ import {
 } from '@/services/platform'
 import {
   applyMergedState,
+  bookDisplayFileName,
   bookSyncKey,
   buildDeviceDocument,
   clearWebDavSyncCache,
@@ -72,6 +73,8 @@ const DELETE_FILE_ON_REMOVE_KEY = 'delete_file_on_remove_v1'
 const BOOKMARK_TOMBSTONES_KEY = 'bookmark_tombstones_v1'
 /** syncKey → time a book was deleted on every device (shared through WebDAV sync). */
 const BOOK_DELETIONS_KEY = 'book_deletions_v1'
+/** syncKey → deleted book file name (e.g. `소설 1-190.txt`), for transfer logs. */
+const BOOK_DELETION_NAMES_KEY = 'book_deletion_names_v1'
 /** Book-file transfers waiting to run (WebDAV sync). */
 const TRANSFER_QUEUE_KEY = 'sync_transfer_queue_v1'
 
@@ -162,6 +165,8 @@ export const useBookStore = defineStore('books', () => {
   const syncDevices = ref<SyncDeviceSummary[]>([])
   /** syncKey → time the book was deleted on every device; passed on to other devices. */
   const bookDeletions = ref<Record<string, number>>({})
+  /** syncKey → original file name of a book deleted on every device, for readable transfer logs. */
+  const bookDeletionNames = ref<Record<string, string>>({})
   /** Background book-file transfers (uploads, downloads, server deletions), for display. */
   const transfers = ref<TransferQueueState>({ jobs: [], current: null, pausedUntil: 0, lastError: '', history: [] })
   /**
@@ -183,6 +188,7 @@ export const useBookStore = defineStore('books', () => {
     bookmarks.value = await platformStorage.getItem<Record<string, BookmarkItem[]>>(BOOKMARKS_KEY, {})
     bookmarkTombstones.value = await platformStorage.getItem<BookmarkTombstones>(BOOKMARK_TOMBSTONES_KEY, {})
     bookDeletions.value = await platformStorage.getItem<Record<string, number>>(BOOK_DELETIONS_KEY, {})
+    bookDeletionNames.value = await platformStorage.getItem<Record<string, string>>(BOOK_DELETION_NAMES_KEY, {})
 
     await prepareBookFiles()
 
@@ -211,6 +217,7 @@ export const useBookStore = defineStore('books', () => {
     await platformStorage.setItem(BOOKMARKS_KEY, bookmarks.value)
     await platformStorage.setItem(BOOKMARK_TOMBSTONES_KEY, bookmarkTombstones.value)
     await platformStorage.setItem(BOOK_DELETIONS_KEY, bookDeletions.value)
+    await platformStorage.setItem(BOOK_DELETION_NAMES_KEY, bookDeletionNames.value)
   }
 
   /** Rebuilds the "read on other devices" list from the last WebDAV sync (no network). */
@@ -487,7 +494,10 @@ export const useBookStore = defineStore('books', () => {
   async function removeBookEverywhere(bookId: string): Promise<boolean> {
     const book = books.value.find((b) => b.id === bookId)
     if (!book) return false
-    bookDeletions.value = { ...bookDeletions.value, [bookSyncKey(book)]: Date.now() }
+    const key = bookSyncKey(book)
+    const displayName = book.fileName?.trim() || legacyFileName(book)
+    bookDeletions.value = { ...bookDeletions.value, [key]: Date.now() }
+    bookDeletionNames.value = { ...bookDeletionNames.value, [key]: displayName }
     const fileDeleted = await removeBook(bookId)
     syncSoon()
     return fileDeleted
@@ -498,9 +508,17 @@ export const useBookStore = defineStore('books', () => {
     if (syncKeys.length === 0) return
     const now = Date.now()
     const next = { ...bookDeletions.value }
-    for (const key of syncKeys) next[key] = now
+    const nextNames = { ...bookDeletionNames.value }
+    const remoteByKey = new Map(remoteOnlyBooks.value.map((r) => [r.info.syncKey, r.info]))
+    for (const key of syncKeys) {
+      next[key] = now
+      const info = remoteByKey.get(key)
+      if (info) nextNames[key] = bookDisplayFileName(info)
+    }
     bookDeletions.value = next
+    bookDeletionNames.value = nextNames
     await platformStorage.setItem(BOOK_DELETIONS_KEY, bookDeletions.value)
+    await platformStorage.setItem(BOOK_DELETION_NAMES_KEY, bookDeletionNames.value)
     await refreshRemoteOnlyFromCache()
     syncSoon()
   }
@@ -731,7 +749,8 @@ export const useBookStore = defineStore('books', () => {
         positions: { ...positions.value },
         bookmarks: { ...bookmarks.value },
         tombstones: { ...bookmarkTombstones.value },
-        deletedBooks: { ...bookDeletions.value }
+        deletedBooks: { ...bookDeletions.value },
+        deletedBookNames: { ...bookDeletionNames.value }
       }
     )
 
@@ -743,7 +762,14 @@ export const useBookStore = defineStore('books', () => {
     bookmarks.value = next.bookmarks
     bookmarkTombstones.value = next.tombstones
     // Keep deletions made here while the sync was running.
-    bookDeletions.value = { ...result.deletedBooks, ...newerEntries(bookDeletions.value, result.deletedBooks) }
+    const mergedDeletions = { ...result.deletedBooks, ...newerEntries(bookDeletions.value, result.deletedBooks) }
+    bookDeletions.value = mergedDeletions
+    const mergedDeletionNames: Record<string, string> = {}
+    for (const key of Object.keys(mergedDeletions)) {
+      const name = bookDeletionNames.value[key] || result.deletedBookNames[key]
+      if (name) mergedDeletionNames[key] = name
+    }
+    bookDeletionNames.value = mergedDeletionNames
     remoteOnlyBooks.value = result.remoteOnly
     syncDevices.value = result.devices
     // Books another device deleted on every device leave this library too.
@@ -764,7 +790,11 @@ export const useBookStore = defineStore('books', () => {
       books.value.filter((book) => result.uploadBookIds.includes(book.id))
     )
     const deletesQueued = await transferQueue.enqueue(
-      result.deleteFileNames.map((name) => ({ kind: 'delete' as const, key: name, title: name }))
+      result.deleteFileNames.map((name) => ({
+        kind: 'delete' as const,
+        key: name,
+        title: mergedDeletionNames[`sha256:${name.slice(0, 64)}`] || name
+      }))
     )
     if (uploadsQueued > 0) parts.push(t('sync.result.uploadsQueued', { count: uploadsQueued }))
     if (deletesQueued > 0) parts.push(t('sync.result.deletesQueued', { count: deletesQueued }))
@@ -1157,6 +1187,7 @@ export const useBookStore = defineStore('books', () => {
     saveSyncWebDavAccount,
     disconnectSyncWebDav,
     bookDeletions,
+    bookDeletionNames,
     isSyncConfigured,
     removeBookEverywhere,
     deleteRemoteBooksEverywhere,

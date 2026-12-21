@@ -66,6 +66,8 @@ export interface LocalSyncState {
   tombstones: BookmarkTombstones
   /** syncKey → time this device (or one it heard from) deleted the book on every device. */
   deletedBooks?: Record<string, number>
+  /** syncKey → file name of a book deleted on every device, for readable transfer logs. */
+  deletedBookNames?: Record<string, string>
 }
 
 export interface MergedSyncState {
@@ -77,6 +79,8 @@ export interface MergedSyncState {
   deviceLabels: Record<string, string>
   /** syncKey → newest "deleted on every device" time. */
   deletedBooks: Record<string, number>
+  /** syncKey → file name of a deleted book, for readable transfer logs. */
+  deletedBookNames: Record<string, string>
 }
 
 export interface AppliedSyncState {
@@ -90,6 +94,8 @@ export interface AppliedSyncState {
   removedBookIds: string[]
   /** All known "deleted on every device" records, to keep and pass on. */
   deletedBooks: Record<string, number>
+  /** Known file names of deleted books, to keep and pass on. */
+  deletedBookNames: Record<string, string>
 }
 
 interface CachedDeviceDoc {
@@ -281,6 +287,40 @@ function capDeletedBooks(map: Record<string, number>): Record<string, number> {
   return Object.fromEntries(entries.sort((a, b) => b[1] - a[1]).slice(0, MAX_DELETED_BOOKS))
 }
 
+/** Readable file name of a book (e.g. `소설 1-190.txt`), used when displaying server deletions. */
+export function bookDisplayFileName(
+  book: Pick<BookMeta | SyncedBookInfo, 'title' | 'format' | 'fileName'>
+): string {
+  const raw = book.fileName?.trim()
+  if (raw) return raw.slice(0, MAX_TEXT)
+  return `${book.title.trim() || t('sync.book.untitled')}.${book.format}`.slice(0, MAX_TEXT)
+}
+
+/** Merges deleted-book file names into `target` (keeps valid sync keys and non-empty names). */
+function mergeDeletedBookNames(
+  target: Record<string, string>,
+  source: Record<string, string> | undefined
+): void {
+  for (const [key, rawName] of Object.entries(source || {})) {
+    if (!SYNC_KEY_PATTERN.test(key) || typeof rawName !== 'string') continue
+    const clean = rawName.trim().slice(0, MAX_TEXT)
+    if (clean && !target[key]) target[key] = clean
+  }
+}
+
+/** Keeps deleted-book file names only for keys still present in `deletedBooks`. */
+function pruneDeletedBookNames(
+  names: Record<string, string>,
+  deletedBooks: Record<string, number>
+): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const key of Object.keys(deletedBooks)) {
+    const clean = names[key]?.trim().slice(0, MAX_TEXT)
+    if (clean) out[key] = clean
+  }
+  return out
+}
+
 /** Only http(s) URLs without embedded credentials are shared with other devices. */
 function shareableSourceUrl(raw: string | undefined): string | undefined {
   if (!raw) return undefined
@@ -436,7 +476,14 @@ export function buildDeviceDocument(
 
   const deletions: Record<string, number> = {}
   mergeDeletedBooks(deletions, deleted, cutoff)
-  if (Object.keys(deletions).length) doc.deletedBooks = capDeletedBooks(deletions)
+  if (Object.keys(deletions).length) {
+    const cappedDeletions = capDeletedBooks(deletions)
+    doc.deletedBooks = cappedDeletions
+    const deletionNames: Record<string, string> = {}
+    mergeDeletedBookNames(deletionNames, state.deletedBookNames)
+    const prunedNames = pruneDeletedBookNames(deletionNames, cappedDeletions)
+    if (Object.keys(prunedNames).length) doc.deletedBookNames = prunedNames
+  }
 
   return trimDocument(doc, maxBytes)
 }
@@ -473,6 +520,16 @@ export function sanitizeDeviceDocument(raw: unknown): DeviceSyncDocument | null 
     const at = finite(value)
     if (SYNC_KEY_PATTERN.test(key) && at !== undefined) deletedBooks[key] = at
   }
+  const cappedDeletedBooks = Object.keys(deletedBooks).length ? capDeletedBooks(deletedBooks) : null
+  const deletedBookNames: Record<string, string> = {}
+  if (cappedDeletedBooks) {
+    for (const [key, value] of Object.entries(asRecord(rec.deletedBookNames) || {})) {
+      const name = text(value)?.trim()
+      if (SYNC_KEY_PATTERN.test(key) && name && cappedDeletedBooks[key] !== undefined) {
+        deletedBookNames[key] = name
+      }
+    }
+  }
 
   const positions: Record<string, ReadingLocation> = {}
   for (const [key, loc] of Object.entries(sanitizeReadingPositions(rec.positions))) {
@@ -508,7 +565,8 @@ export function sanitizeDeviceDocument(raw: unknown): DeviceSyncDocument | null 
     positions,
     bookmarks,
     bookmarkTombstones,
-    ...(Object.keys(deletedBooks).length ? { deletedBooks: capDeletedBooks(deletedBooks) } : {})
+    ...(cappedDeletedBooks ? { deletedBooks: cappedDeletedBooks } : {}),
+    ...(Object.keys(deletedBookNames).length ? { deletedBookNames } : {})
   }
 }
 
@@ -524,13 +582,15 @@ export function mergeDeviceDocuments(docs: DeviceSyncDocument[], now = Date.now(
     bookmarks: {},
     tombstones: {},
     deviceLabels: {},
-    deletedBooks: {}
+    deletedBooks: {},
+    deletedBookNames: {}
   }
   const bookmarkLists: Record<string, BookmarkItem[][]> = {}
 
   for (const doc of docs) {
     merged.deviceLabels[doc.deviceId] = doc.deviceLabel
     mergeDeletedBooks(merged.deletedBooks, doc.deletedBooks, cutoff)
+    mergeDeletedBookNames(merged.deletedBookNames, doc.deletedBookNames)
     for (const [key, info] of Object.entries(doc.books)) {
       const prev = merged.books[key]
       if (!prev || info.lastOpenedAt > prev.lastOpenedAt) merged.books[key] = info
@@ -546,6 +606,13 @@ export function mergeDeviceDocuments(docs: DeviceSyncDocument[], now = Date.now(
       mergeTombstoneMaps((merged.tombstones[key] ||= {}), graves, cutoff)
     }
   }
+
+  for (const [key, info] of Object.entries(merged.books)) {
+    if (merged.deletedBooks[key] !== undefined && !merged.deletedBookNames[key]) {
+      merged.deletedBookNames[key] = bookDisplayFileName(info)
+    }
+  }
+  merged.deletedBookNames = pruneDeletedBookNames(merged.deletedBookNames, merged.deletedBooks)
 
   for (const [key, lists] of Object.entries(bookmarkLists)) {
     merged.bookmarks[key] = mergeBookmarkLists(lists, merged.tombstones[key], key)
@@ -567,6 +634,9 @@ export function applyMergedState(state: LocalSyncState, merged: MergedSyncState)
   const deletedBooks: Record<string, number> = {}
   mergeDeletedBooks(deletedBooks, merged.deletedBooks, cutoff)
   mergeDeletedBooks(deletedBooks, state.deletedBooks, cutoff)
+  const deletedBookNames: Record<string, string> = {}
+  mergeDeletedBookNames(deletedBookNames, state.deletedBookNames)
+  mergeDeletedBookNames(deletedBookNames, merged.deletedBookNames)
   const removedBookIds: string[] = []
 
   for (const book of state.books) {
@@ -574,6 +644,7 @@ export function applyMergedState(state: LocalSyncState, merged: MergedSyncState)
     // Deleted on every device after this copy was last added or opened: it goes too.
     if (deletedBooks[key] !== undefined && deletedBooks[key] >= localBookActivity(book)) {
       removedBookIds.push(book.id)
+      if (!deletedBookNames[key]) deletedBookNames[key] = bookDisplayFileName(book)
       continue
     }
     localKeys.add(key)
@@ -599,7 +670,10 @@ export function applyMergedState(state: LocalSyncState, merged: MergedSyncState)
   const remoteOnly: RemoteBookState[] = []
   for (const [key, info] of Object.entries(merged.books)) {
     if (localKeys.has(key)) continue
-    if (deletedBooks[key] !== undefined && deletedBooks[key] >= info.lastOpenedAt) continue
+    if (deletedBooks[key] !== undefined && deletedBooks[key] >= info.lastOpenedAt) {
+      if (!deletedBookNames[key]) deletedBookNames[key] = bookDisplayFileName(info)
+      continue
+    }
     const location = merged.positions[key]
     remoteOnly.push({
       info,
@@ -613,6 +687,7 @@ export function applyMergedState(state: LocalSyncState, merged: MergedSyncState)
       Math.max(a.location?.updatedAt ?? 0, a.info.lastOpenedAt)
   )
 
+  const cappedDeletedBooks = capDeletedBooks(deletedBooks)
   return {
     positions,
     bookmarks,
@@ -620,7 +695,8 @@ export function applyMergedState(state: LocalSyncState, merged: MergedSyncState)
     updatedCount,
     remoteOnly,
     removedBookIds,
-    deletedBooks: capDeletedBooks(deletedBooks)
+    deletedBooks: cappedDeletedBooks,
+    deletedBookNames: pruneDeletedBookNames(deletedBookNames, cappedDeletedBooks)
   }
 }
 
@@ -732,6 +808,20 @@ export async function synchronizeWithWebDav(
   const remoteDocs = Object.values(docs).map((d) => d.doc)
   const merged = mergeDeviceDocuments([localDoc, ...remoteDocs], now)
   const applied = applyMergedState(state, merged)
+  // Backfill deleted file names from the previous cached device documents if an older client
+  // deleted a book without sending `deletedBookNames`.
+  const deletedBookNames = { ...applied.deletedBookNames }
+  for (const cached of Object.values(prevDocs)) {
+    const prevDoc = sanitizeDeviceDocument(cached.doc)
+    if (!prevDoc) continue
+    mergeDeletedBookNames(deletedBookNames, prevDoc.deletedBookNames)
+    for (const [key, info] of Object.entries(prevDoc.books)) {
+      if (applied.deletedBooks[key] !== undefined && !deletedBookNames[key]) {
+        deletedBookNames[key] = bookDisplayFileName(info)
+      }
+    }
+  }
+  const finalDeletedBookNames = pruneDeletedBookNames(deletedBookNames, applied.deletedBooks)
   const removedIds = new Set(applied.removedBookIds)
   const keptBooks = state.books.filter((book) => !removedIds.has(book.id))
 
@@ -741,7 +831,8 @@ export async function synchronizeWithWebDav(
       positions: applied.positions,
       bookmarks: applied.bookmarks,
       tombstones: applied.tombstones,
-      deletedBooks: applied.deletedBooks
+      deletedBooks: applied.deletedBooks,
+      deletedBookNames: finalDeletedBookNames
     },
     deviceId,
     config.deviceLabel,
@@ -798,6 +889,7 @@ export async function synchronizeWithWebDav(
 
   return {
     ...applied,
+    deletedBookNames: finalDeletedBookNames,
     remoteOnly: markServerFiles(applied.remoteOnly, books.bookFiles),
     devices,
     uploadedBytes: new TextEncoder().encode(body).length,

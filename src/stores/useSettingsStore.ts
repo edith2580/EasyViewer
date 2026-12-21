@@ -1,10 +1,20 @@
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
-import type { FontFamilyOption, ThemeMode, TxtTocPatternRule, ViewerSettings, ViewMode } from '@/types'
+import type {
+  BookSortKey,
+  BookSortOrder,
+  FontFamilyOption,
+  ThemeMode,
+  TxtTocPatternRule,
+  ViewerSettings,
+  ViewMode
+} from '@/types'
 import { platformStorage } from '@/services/storage/platformAdapter'
 import { AUTO_LANGUAGE, setLanguagePreference } from '@/i18n'
 
 const SETTINGS_STORAGE_KEY = 'viewer_settings_v2'
+const VALID_SORT_KEYS: ReadonlySet<BookSortKey> = new Set(['recent', 'name', 'progress'])
+const VALID_SORT_ORDERS: ReadonlySet<BookSortOrder> = new Set(['asc', 'desc'])
 
 const DEFAULT_SETTINGS: ViewerSettings = {
   viewMode: 'scroll',
@@ -19,7 +29,9 @@ const DEFAULT_SETTINGS: ViewerSettings = {
   syncWebDavRememberPassword: true,
   syncWebDavFolder: '/home/easyviewer',
   txtTocRules: [],
-  language: AUTO_LANGUAGE
+  language: AUTO_LANGUAGE,
+  librarySortBy: 'recent',
+  librarySortOrder: 'desc'
 }
 
 export const useSettingsStore = defineStore('settings', () => {
@@ -44,7 +56,13 @@ export const useSettingsStore = defineStore('settings', () => {
     settings.value = {
       ...DEFAULT_SETTINGS,
       ...current,
-      txtTocRules: Array.isArray(saved.txtTocRules) ? saved.txtTocRules : []
+      txtTocRules: Array.isArray(saved.txtTocRules) ? saved.txtTocRules : [],
+      librarySortBy: VALID_SORT_KEYS.has(current.librarySortBy as BookSortKey)
+        ? (current.librarySortBy as BookSortKey)
+        : DEFAULT_SETTINGS.librarySortBy,
+      librarySortOrder: VALID_SORT_ORDERS.has(current.librarySortOrder as BookSortOrder)
+        ? (current.librarySortOrder as BookSortOrder)
+        : DEFAULT_SETTINGS.librarySortOrder
     }
     applyGlobalThemeClass(settings.value.theme)
     setLanguagePreference(settings.value.language)
@@ -192,8 +210,19 @@ export const useSettingsStore = defineStore('settings', () => {
     settings.value.txtTocRules = list.filter((r) => r.id !== id)
   }
 
+  function setLibrarySort(sortBy: BookSortKey, sortOrder: BookSortOrder) {
+    settings.value.librarySortBy = VALID_SORT_KEYS.has(sortBy) ? sortBy : 'recent'
+    settings.value.librarySortOrder = VALID_SORT_ORDERS.has(sortOrder) ? sortOrder : 'desc'
+  }
+
   function resetSettings() {
-    settings.value = { ...DEFAULT_SETTINGS, txtTocRules: [] }
+    const { librarySortBy, librarySortOrder } = settings.value
+    settings.value = {
+      ...DEFAULT_SETTINGS,
+      txtTocRules: [],
+      librarySortBy: librarySortBy ?? DEFAULT_SETTINGS.librarySortBy,
+      librarySortOrder: librarySortOrder ?? DEFAULT_SETTINGS.librarySortOrder
+    }
     applyGlobalThemeClass(settings.value.theme)
     setLanguagePreference(settings.value.language)
   }
@@ -231,6 +260,7 @@ export const useSettingsStore = defineStore('settings', () => {
     toggleTxtTocRule,
     removeTxtTocRule,
     setLanguage,
+    setLibrarySort,
     resetSettings
   }
 })

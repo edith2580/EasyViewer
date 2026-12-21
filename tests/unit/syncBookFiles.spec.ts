@@ -113,6 +113,7 @@ beforeEach(async () => {
   await platformStorage.setItem(WEBDAV_SYNC_CACHE_KEY, null)
   await platformStorage.setItem(TRANSFER_QUEUE_KEY, [])
   await platformStorage.setItem('book_deletions_v1', {})
+  await platformStorage.setItem('book_deletion_names_v1', {})
   await removeSyncWebDavPassword()
 })
 afterEach(() => {
@@ -358,9 +359,11 @@ describe('deleting a book on every device', () => {
     await store.whenTransfersIdle()
     expect(dav.calls).toContain(`DELETE ${BOOKS_DIR}${old.contentSha256}.txt`)
     expect(dav.files.has(`${BOOKS_DIR}${old.contentSha256}.txt`)).toBe(false)
+    expect(store.transfers.history[0].title).toBe('소설 1-190.txt')
     const ownId = (await import('@/services/sync/syncService')).getOrCreateDeviceId
     const own = JSON.parse(String(dav.files.get(`${DEVICES_DIR}${await ownId()}.json`)!.body)) as DeviceSyncDocument
     expect(own.deletedBooks?.[key]).toBeGreaterThan(0)
+    expect(own.deletedBookNames?.[key]).toBe('소설 1-190.txt')
   })
 
   it('a copy added again after the deletion stays, and its server file is not deleted', async () => {
@@ -392,6 +395,9 @@ describe('deleting a book on every device', () => {
     await vi.waitFor(() => expect(dav.calls).toContain(`DELETE ${BOOKS_DIR}${gone.contentSha256}.txt`))
     expect(store.books.some((b) => b.id === gone.id)).toBe(false)
     expect(store.bookDeletions[`sha256:${gone.contentSha256}`]).toBeGreaterThan(0)
+    expect(store.bookDeletionNames[`sha256:${gone.contentSha256}`]).toBe('지울.txt')
+    await vi.waitFor(() => expect(store.transfers.history[0]?.kind).toBe('delete'))
+    expect(store.transfers.history[0].title).toBe('지울.txt')
     await vi.waitFor(() => expect(store.isSyncing).toBe(false))
   })
 
@@ -411,7 +417,37 @@ describe('deleting a book on every device', () => {
     await store.deleteRemoteBooksEverywhere([key])
     expect(store.remoteOnlyBooks).toHaveLength(0)
     await vi.waitFor(() => expect(dav.files.has(`${BOOKS_DIR}${sha}.txt`)).toBe(false), { timeout: 3000 })
+    await vi.waitFor(() => expect(store.transfers.history[0]?.kind).toBe('delete'))
+    expect(store.transfers.history[0].title).toBe('소설 1-190.txt')
     await vi.waitFor(() => expect(store.isSyncing).toBe(false))
+  })
+
+  it('uses deletedBookNames from another device when this device never had the book locally', async () => {
+    const dav = installFakeWebDav()
+    prepareServer(dav)
+    const sha = '1'.repeat(64)
+    const key = `sha256:${sha}`
+    dav.files.set(`${BOOKS_DIR}${sha}.epub`, { body: new TextEncoder().encode('epub'), etag: 1 })
+    dav.files.set(
+      `${DEVICES_DIR}dev-a.json`,
+      {
+        body: JSON.stringify({
+          ...otherDevice({ [key]: Date.now() }),
+          deletedBookNames: { [key]: '다른기기에서 삭제한 책.epub' }
+        }),
+        etag: 2
+      }
+    )
+
+    const store = readyStore()
+    await store.syncNow()
+    await store.whenTransfersIdle()
+    expect(dav.files.has(`${BOOKS_DIR}${sha}.epub`)).toBe(false)
+    expect(store.transfers.history[0]).toMatchObject({
+      kind: 'delete',
+      title: '다른기기에서 삭제한 책.epub',
+      ok: true
+    })
   })
 })
 

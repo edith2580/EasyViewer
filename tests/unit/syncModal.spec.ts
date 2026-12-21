@@ -325,6 +325,38 @@ describe('SyncModal books read on other devices', () => {
     await wrapper.find('[data-testid="transfer-retry"]').trigger('click')
     expect(retrySpy).toHaveBeenCalled()
   })
+
+  it('shows the deleted file name instead of the server hash for delete transfers', async () => {
+    await useSyncAccount('https://nas.example.com/dav')
+    const bookStore = useBookStore()
+    vi.spyOn(bookStore, 'syncNow').mockResolvedValue({ updatedCount: 0, message: 'ok' })
+    const hashA = `${'a'.repeat(64)}.txt`
+    const hashB = `${'b'.repeat(64)}.epub`
+    bookStore.bookDeletionNames = {
+      [`sha256:${'a'.repeat(64)}`]: '삭제된 소설.txt',
+      [`sha256:${'b'.repeat(64)}`]: '예전 전자책.epub'
+    }
+    bookStore.transfers = {
+      jobs: [
+        { id: `delete:${hashA}`, kind: 'delete', key: hashA, title: '삭제된 소설.txt', queuedAt: 1, attempts: 0 },
+        { id: `delete:${hashB}`, kind: 'delete', key: hashB, title: hashB, queuedAt: 2, attempts: 0 }
+      ],
+      current: { id: `delete:${hashA}`, kind: 'delete', key: hashA, title: '삭제된 소설.txt', queuedAt: 1, attempts: 0 },
+      pausedUntil: 0,
+      lastError: '',
+      history: [{ kind: 'delete', title: hashB, ok: true, message: '서버에서 삭제', at: Date.now() }]
+    }
+
+    const wrapper = mount(SyncModal, { props: { open: true } })
+    await settle()
+
+    expect(wrapper.find('[data-testid="transfer-current"]').text()).toContain('삭제된 소설.txt')
+    expect(wrapper.find('[data-testid="transfer-current"]').text()).not.toContain(hashA)
+    expect(wrapper.find('[data-testid="transfer-waiting"]').text()).toContain('예전 전자책.epub')
+    expect(wrapper.find('[data-testid="transfer-waiting"]').text()).not.toContain(hashB)
+    expect(wrapper.find('[data-testid="transfer-history"]').text()).toContain('예전 전자책.epub')
+    expect(wrapper.find('[data-testid="transfer-history"]').text()).not.toContain(hashB)
+  })
 })
 
 describe('SyncModal: delete books on every device', () => {

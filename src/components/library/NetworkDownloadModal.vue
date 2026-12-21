@@ -487,9 +487,9 @@ function formatItemDate(rawDate?: string): string {
     <template v-if="activeTab === 'webdav' && isWebDavExplorerOpen">
       <!-- Explorer Top Header -->
       <header
-        class="px-4 sm:px-8 pb-4 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
+        class="pb-3.5 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
         :style="{
-          paddingTop: 'calc(env(safe-area-inset-top, 0px) + 1rem)',
+          paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.875rem)',
           paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 1rem)',
           paddingRight: 'calc(env(safe-area-inset-right, 0px) + 1rem)',
           backgroundColor: 'var(--ev-surface)',
@@ -499,7 +499,7 @@ function formatItemDate(rawDate?: string): string {
         <div class="flex items-center gap-3 min-w-0">
           <button
             type="button"
-            class="p-2 rounded-xl border flex items-center justify-center hover:border-indigo-500 transition-colors shrink-0"
+            class="p-2 rounded-xl border flex items-center justify-center hover:border-indigo-500 active:scale-95 transition-all shrink-0"
             :style="{ borderColor: 'var(--ev-border)' }"
             :title="t('download.webdav.backToSettings')"
             @click="isWebDavExplorerOpen = false"
@@ -507,12 +507,12 @@ function formatItemDate(rawDate?: string): string {
             <ArrowLeft class="w-4 h-4" />
           </button>
 
-          <div class="w-10 h-10 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-500/20 shrink-0">
-            <Server class="w-5 h-5" />
+          <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm shadow-indigo-500/20 shrink-0">
+            <Server class="w-4 h-4" />
           </div>
 
           <div class="min-w-0">
-            <h1 class="text-lg font-extrabold tracking-tight flex items-center gap-2 truncate">
+            <h1 class="text-base font-extrabold tracking-tight flex items-center gap-2 truncate">
               <span class="truncate">{{ activeServerLabel }}</span>
               <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shrink-0">
                 {{ t('download.webdav.connected') }}
@@ -524,12 +524,15 @@ function formatItemDate(rawDate?: string): string {
 
       <!-- Explorer Path, Sort Filter & Search Sub-header -->
       <div
-        class="px-4 sm:px-8 py-3 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
+        class="py-3 border-b shrink-0"
         :style="{
+          paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 1rem)',
+          paddingRight: 'calc(env(safe-area-inset-right, 0px) + 1rem)',
           backgroundColor: 'var(--ev-surface)',
           borderColor: 'var(--ev-border)'
         }"
       >
+        <div class="w-full max-w-2xl mx-auto flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -601,27 +604,34 @@ function formatItemDate(rawDate?: string): string {
             />
           </div>
         </div>
+        </div>
       </div>
 
       <!-- Error Banner inside Explorer -->
       <div
         v-if="webdavError"
-        class="mx-4 sm:mx-8 mt-4 flex items-start gap-2 p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 text-xs shrink-0"
+        class="pt-4 shrink-0"
+        :style="{
+          paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 1rem)',
+          paddingRight: 'calc(env(safe-area-inset-right, 0px) + 1rem)'
+        }"
       >
-        <AlertCircle class="w-4 h-4 shrink-0 mt-0.5" />
-        <span>{{ webdavError }}</span>
+        <div class="w-full max-w-2xl mx-auto flex items-start gap-2 p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 text-xs">
+          <AlertCircle class="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{{ webdavError }}</span>
+        </div>
       </div>
 
       <!-- Full-Screen Directory & File List -->
       <main
-        class="flex-1 overflow-y-auto px-4 sm:px-8 pt-6"
+        class="flex-1 overflow-y-auto pt-4 sm:pt-6"
         :style="{
           paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 2rem)',
           paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 1rem)',
           paddingRight: 'calc(env(safe-area-inset-right, 0px) + 1rem)'
         }"
       >
-        <div class="w-full">
+        <div class="w-full max-w-2xl mx-auto">
           <!-- Loading Indicator -->
           <div
             v-if="isWebDavConnecting"
@@ -732,9 +742,9 @@ function formatItemDate(rawDate?: string): string {
     <template v-else>
       <!-- Full-Screen Header -->
       <header
-        class="px-4 sm:px-8 pb-4 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
+        class="pb-3.5 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
         :style="{
-          paddingTop: 'calc(env(safe-area-inset-top, 0px) + 1rem)',
+          paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.875rem)',
           paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 1rem)',
           paddingRight: 'calc(env(safe-area-inset-right, 0px) + 1rem)',
           backgroundColor: 'var(--ev-surface)',
@@ -744,7 +754,7 @@ function formatItemDate(rawDate?: string): string {
         <div class="flex items-center gap-3 min-w-0">
           <button
             type="button"
-            class="p-2 rounded-xl border flex items-center justify-center hover:border-indigo-500 transition-colors shrink-0"
+            class="p-2 rounded-xl border flex items-center justify-center hover:border-indigo-500 active:scale-95 transition-all shrink-0"
             :style="{ borderColor: 'var(--ev-border)' }"
             :title="t('common.back')"
             @click="emit('close')"
@@ -752,12 +762,12 @@ function formatItemDate(rawDate?: string): string {
             <ArrowLeft class="w-4 h-4" />
           </button>
 
-          <div class="w-10 h-10 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-500/20 shrink-0">
-            <Download class="w-5 h-5" />
+          <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm shadow-indigo-500/20 shrink-0">
+            <Download class="w-4 h-4" />
           </div>
 
           <div>
-            <h1 class="text-lg font-extrabold tracking-tight">{{ t('download.title') }}</h1>
+            <h1 class="text-base font-extrabold tracking-tight">{{ t('download.title') }}</h1>
           </div>
         </div>
 
@@ -802,17 +812,17 @@ function formatItemDate(rawDate?: string): string {
 
       <!-- Full-Screen Main Content -->
       <main
-        class="flex-1 overflow-y-auto px-3 sm:px-4 pt-3"
+        class="flex-1 overflow-y-auto pt-4 sm:pt-6"
         :style="{
           paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 2rem)',
-          paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 0.75rem)',
-          paddingRight: 'calc(env(safe-area-inset-right, 0px) + 0.75rem)'
+          paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 1rem)',
+          paddingRight: 'calc(env(safe-area-inset-right, 0px) + 1rem)'
         }"
       >
         <!-- TAB 1: URL 다운로드 (Full Screen Layout) -->
-        <div v-if="activeTab === 'url'" class="w-full">
+        <div v-if="activeTab === 'url'" class="w-full max-w-2xl mx-auto space-y-4 text-sm">
           <div
-            class="rounded-2xl border p-4 shadow-xs"
+            class="rounded-2xl border p-4 sm:p-5 shadow-xs"
             :style="{
               backgroundColor: 'var(--ev-surface)',
               borderColor: 'var(--ev-border)'
@@ -904,17 +914,16 @@ function formatItemDate(rawDate?: string): string {
           </div>
         </div>
 
-        <!-- TAB 2: WebDAV 연결 설정 및 최근 접속내역 (Compact Full-Width Layout) -->
-        <div v-else class="w-full grid grid-cols-1 lg:grid-cols-12 gap-3">
-          <!-- Left Column: Compact WebDAV Connection Form -->
-          <div class="lg:col-span-5">
-            <div
-              class="rounded-2xl border p-3.5 sm:p-4 shadow-xs"
-              :style="{
-                backgroundColor: 'var(--ev-surface)',
-                borderColor: 'var(--ev-border)'
-              }"
-            >
+        <!-- TAB 2: WebDAV 연결 설정 및 최근 접속내역 -->
+        <div v-else class="w-full max-w-2xl mx-auto space-y-4 text-sm">
+          <!-- WebDAV Connection Form -->
+          <section
+            class="rounded-2xl border p-4 sm:p-5 shadow-xs"
+            :style="{
+              backgroundColor: 'var(--ev-surface)',
+              borderColor: 'var(--ev-border)'
+            }"
+          >
               <div class="flex items-center gap-2 mb-3">
                 <Server class="w-4 h-4 text-indigo-500" />
                 <h2 class="text-sm font-bold">{{ t('download.webdav.formTitle') }}</h2>
@@ -1043,18 +1052,16 @@ function formatItemDate(rawDate?: string): string {
                   </button>
                 </div>
               </form>
-            </div>
-          </div>
+          </section>
 
-          <!-- Right Column: Recent WebDAV Connections History -->
-          <div class="lg:col-span-7">
-            <div
-              class="rounded-2xl border p-3.5 sm:p-4 shadow-xs h-full flex flex-col"
-              :style="{
-                backgroundColor: 'var(--ev-surface)',
-                borderColor: 'var(--ev-border)'
-              }"
-            >
+          <!-- Recent WebDAV Connections History -->
+          <section
+            class="rounded-2xl border p-4 sm:p-5 shadow-xs flex flex-col"
+            :style="{
+              backgroundColor: 'var(--ev-surface)',
+              borderColor: 'var(--ev-border)'
+            }"
+          >
               <div class="flex items-center justify-between mb-2.5">
                 <div class="flex items-center gap-2">
                   <Clock class="w-4 h-4 text-indigo-500" />
@@ -1115,8 +1122,7 @@ function formatItemDate(rawDate?: string): string {
                   </div>
                 </div>
               </div>
-            </div>
-          </div>
+          </section>
         </div>
       </main>
     </template>

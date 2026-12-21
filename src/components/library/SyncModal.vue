@@ -345,6 +345,14 @@ function transferVerb(kind: TransferKind): string {
   return kind === 'upload' ? t('sync.transfer.uploading') : kind === 'download' ? t('sync.transfer.downloading') : t('sync.transfer.deleting')
 }
 
+const HASH_BOOK_FILE = /^[0-9a-f]{64}\.(?:txt|epub)$/
+
+/** Replaces a raw `<sha256>.<format>` server file name with the deleted book's file name when known. */
+function transferTitle(title: string): string {
+  if (!HASH_BOOK_FILE.test(title)) return title
+  return bookStore.bookDeletionNames[`sha256:${title.slice(0, 64)}`] || title
+}
+
 function formatClock(ms: number): string {
   return new Date(ms).toLocaleTimeString(currentLanguage.value, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
@@ -722,12 +730,12 @@ async function handleImportJson() {
             <div class="font-semibold opacity-80">{{ t('sync.transfer.title') }}</div>
             <div v-if="bookStore.transfers.current" data-testid="transfer-current" class="flex items-center gap-1.5 min-w-0">
               <RefreshCw class="w-3.5 h-3.5 shrink-0 animate-spin text-indigo-500" />
-              <span class="truncate">{{ transferVerb(bookStore.transfers.current.kind) }}: {{ bookStore.transfers.current.title }}</span>
+              <span class="truncate">{{ transferVerb(bookStore.transfers.current.kind) }}: {{ transferTitle(bookStore.transfers.current.title) }}</span>
             </div>
             <div v-if="transferWaiting.length > 0" data-testid="transfer-waiting" class="opacity-70">
               {{ t('sync.transfer.waiting', { count: transferWaiting.length }) }}
               <template v-if="transferWaiting.length <= 3">
-                — {{ transferWaiting.map((j) => `${j.title} (${transferKindLabel(j.kind)})`).join(', ') }}
+                — {{ transferWaiting.map((j) => `${transferTitle(j.title)} (${transferKindLabel(j.kind)})`).join(', ') }}
               </template>
             </div>
             <div
@@ -752,7 +760,7 @@ async function handleImportJson() {
             <ul v-if="bookStore.transfers.history.length > 0" data-testid="transfer-history" class="space-y-0.5 opacity-70">
               <li v-for="event in bookStore.transfers.history.slice(0, 4)" :key="`${event.at}-${event.title}`" class="truncate">
                 <span :class="event.ok ? 'text-emerald-500' : 'text-rose-500'">{{ event.ok ? '✓' : '✕' }}</span>
-                {{ event.title }} — {{ localizeError(event.message) }}
+                {{ transferTitle(event.title) }} — {{ localizeError(event.message) }}
               </li>
             </ul>
           </div>

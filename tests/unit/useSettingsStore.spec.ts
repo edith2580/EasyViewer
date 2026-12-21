@@ -46,4 +46,26 @@ describe('useSettingsStore characterization', () => {
     expect(store.settings.viewMode).toBe('scroll')
     expect(store.settings.theme).toBe('light')
   })
+
+  it('persists last selected library sort across store reloads and keeps it on viewer reset', async () => {
+    const store = useSettingsStore()
+    await store.initSettings()
+
+    store.setLibrarySort('progress', 'asc')
+    expect(store.settings.librarySortBy).toBe('progress')
+    expect(store.settings.librarySortOrder).toBe('asc')
+
+    // Viewer option reset does not wipe the library sort selection.
+    store.resetSettings()
+    expect(store.settings.librarySortBy).toBe('progress')
+    expect(store.settings.librarySortOrder).toBe('asc')
+
+    // Wait for debounced persistence (250ms), then reload into a fresh Pinia instance.
+    await new Promise((r) => setTimeout(r, 320))
+    setActivePinia(createPinia())
+    const reloaded = useSettingsStore()
+    await reloaded.initSettings()
+    expect(reloaded.settings.librarySortBy).toBe('progress')
+    expect(reloaded.settings.librarySortOrder).toBe('asc')
+  })
 })

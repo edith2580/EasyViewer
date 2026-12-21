@@ -6,6 +6,10 @@ export type ThemeMode = 'light' | 'dark' | 'sepia'
 
 export type FontFamilyOption = 'sans' | 'serif' | 'mono' | 'system'
 
+export type BookSortKey = 'recent' | 'name' | 'progress'
+
+export type BookSortOrder = 'asc' | 'desc'
+
 export interface TxtTocPatternRule {
   id: string
   prefix: string
@@ -36,6 +40,9 @@ export interface ViewerSettings {
   txtTocRules?: TxtTocPatternRule[]
   /** UI language: `auto` (system language, English if no file for it) or a language code. */
   language?: string
+  /** Last selected sort column & direction on the main library screen. */
+  librarySortBy?: BookSortKey
+  librarySortOrder?: BookSortOrder
 }
 
 export interface ReadingLocation {
@@ -143,6 +150,11 @@ export interface DeviceSyncDocument {
    * or added after that time remove it from their library. Optional: older documents lack it.
    */
   deletedBooks?: Record<string, number>
+  /**
+   * syncKey → original file name of a deleted book (e.g. `소설 1-190.txt`), so every device can
+   * show the deleted file name instead of its `<sha256>.<format>` server hash. Optional.
+   */
+  deletedBookNames?: Record<string, string>
 }
 
 /** A book another device is reading that is not in this device's library. */

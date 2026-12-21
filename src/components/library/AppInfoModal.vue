@@ -198,18 +198,6 @@ watch(
           </p>
         </div>
       </div>
-
-      <button
-        type="button"
-        class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold hover:border-indigo-500 active:scale-95 transition-all shrink-0"
-        :style="{ borderColor: 'var(--ev-border)' }"
-        :title="t('info.githubTooltip')"
-        @click="handleOpenGitHub"
-      >
-        <Github class="w-4 h-4 text-indigo-500" />
-        <span class="hidden sm:inline">GitHub</span>
-        <ExternalLink class="w-3 h-3 opacity-60 hidden sm:inline" />
-      </button>
     </header>
 
     <!-- Full-Screen Scrollable Body -->
@@ -368,19 +356,9 @@ watch(
               </div>
             </div>
 
-            <div v-else class="flex items-center justify-between gap-2 text-xs sm:text-sm">
-              <div class="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-semibold">
-                <CheckCircle2 class="w-4 h-4 shrink-0" />
-                <span>{{ t('info.update.latest', { version: updateResult.tagName }) }}</span>
-              </div>
-              <button
-                type="button"
-                class="inline-flex items-center gap-1 text-xs opacity-70 hover:opacity-100 underline shrink-0"
-                @click="handleOpenReleasePage"
-              >
-                <span>{{ t('info.update.viewRelease') }}</span>
-                <ExternalLink class="w-3 h-3" />
-              </button>
+            <div v-else class="flex items-center gap-2 text-xs sm:text-sm text-emerald-600 dark:text-emerald-400 font-semibold">
+              <CheckCircle2 class="w-4 h-4 shrink-0" />
+              <span>{{ t('info.update.latest', { version: updateResult.tagName }) }}</span>
             </div>
           </div>
         </section>

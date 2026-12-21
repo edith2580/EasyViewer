@@ -3,7 +3,7 @@
     "code": "ko",
     "name": "Korean (한국어)",
     "author": "EasyViewer",
-    "appVersion": "0.4.0"
+    "appVersion": "0.4.1"
   },
   "common.close": "닫기",
   "common.back": "서재로 돌아가기",
@@ -110,7 +110,7 @@
   "library.filter.all": "전체 문서",
   "library.sort.name": "이름",
   "library.sort.recent": "접근",
-  "library.sort.progress": "페이지",
+  "library.sort.progress": "읽음",
   "library.sort.activeTooltip": "{label} ({order}, 다시 클릭하여 방향 전환)",
   "library.sort.asc": "오름차순",
   "library.sort.desc": "내림차순",
